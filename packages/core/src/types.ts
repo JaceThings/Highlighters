@@ -348,6 +348,7 @@ export interface RenderEnvironment {
 export interface Renderer {
   readonly tier: RendererTier;
   readonly layer?: HTMLElement | null;
+  setVisible?(visible: boolean): void;
   mount(context: RenderContext): void;
   update(context: RenderContext): void;
   unmount(): void;
