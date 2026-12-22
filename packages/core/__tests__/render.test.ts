@@ -1627,6 +1627,30 @@ describe("Tier C (Custom Highlight API)", () => {
     }
   });
 
+  it("does not measure native ranges and refreshes them after text changes", async () => {
+    class StubHighlight extends Set<Range> {}
+    const highlights = new Map<string, StubHighlight>();
+    vi.stubGlobal("CSS", { supports: () => true, highlights });
+    vi.stubGlobal("Highlight", StubHighlight);
+    const host = document.createElement("p");
+    host.textContent = "native highlight";
+    document.body.appendChild(host);
+    const measured = vi.spyOn(Range.prototype, "getClientRects");
+    try {
+      const handle = highlight(host, { renderer: "highlight-api", snap: "none" });
+      expect(measured).not.toHaveBeenCalled();
+      host.textContent = "updated text";
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const range = [...highlights.values()][0]?.values().next().value;
+      expect(range?.collapsed).toBe(false);
+      handle.remove();
+    } finally {
+      measured.mockRestore();
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("folds opacity into the fill via color-mix so coverage matches A/B (R28)", () => {
     const host = document.createElement("p");
     document.body.appendChild(host);

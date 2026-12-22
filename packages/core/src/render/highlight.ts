@@ -166,11 +166,12 @@ function mountMark(
     container,
     options: resolved,
     ranges: activeRanges,
-    lines: linesToGeometry(measured(resolved.snap), resolved),
+    lines: renderer.tier === "highlight-api" ? [] : linesToGeometry(measured(resolved.snap), resolved),
   });
-  renderer.mount(buildContext());
+  const initialContext = buildContext();
+  renderer.mount(initialContext);
 
-  const anim = applyDrawOn(container, (seed) => renderer.bandFor(seed), measured(resolved.snap).map((line) => buildMarkGeometry(line, resolved, resolved.seed == null ? line.seed : hashU32(resolved.seed + line.seed))), resolved.animation, env);
+  const anim = applyDrawOn(container, (seed) => renderer.bandFor(seed), initialContext.lines, resolved.animation, env);
   const refresh = (): void => {
     if (elements.length > 0) activeRanges = elements.flatMap((el) => toRanges(el));
     cached = null;
@@ -179,6 +180,7 @@ function mountMark(
     anim.retarget(ctx.lines);
   };
   const watch = (): Disconnect => {
+    if (renderer.tier === "highlight-api") return observeContent(new Set(elements), refresh);
     const stopContent = observeContent(new Set(elements.map(blockOf)), refresh);
     const stopReflow = createReflowObserver(reflowTargets(host, activeRanges), refresh);
     return () => { stopContent(); stopReflow(); };

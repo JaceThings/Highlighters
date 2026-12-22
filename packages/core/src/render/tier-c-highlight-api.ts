@@ -27,7 +27,8 @@ export function createHighlightApiRenderer(): Renderer {
   function writeRule(rule: string): void {
     if (!styleEl) return;
     const base = (styleEl.textContent ?? "").replace(ownRule, "").trim();
-    styleEl.textContent = base ? `${base}\n${rule}` : rule;
+    const next = base ? `${base}\n${rule}` : rule;
+    if (styleEl.textContent !== next) styleEl.textContent = next;
   }
 
   function render({ container, options, ranges }: RenderContext): void {
