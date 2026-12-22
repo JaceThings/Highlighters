@@ -1475,6 +1475,29 @@ describe("Tier C (Custom Highlight API)", () => {
     }
   });
 
+  it("snaps native Highlight API ranges to word bounds", () => {
+    class StubHighlight extends Set<Range> {}
+    const highlights = new Map<string, StubHighlight>();
+    vi.stubGlobal("CSS", { supports: () => true, highlights });
+    vi.stubGlobal("Highlight", StubHighlight);
+    try {
+      const host = document.createElement("p");
+      host.textContent = "alpha text";
+      document.body.appendChild(host);
+      const range = document.createRange();
+      range.setStart(host.firstChild!, 1);
+      range.setEnd(host.firstChild!, 3);
+      const renderer = createHighlightApiRenderer();
+      const container = createOverlayContainer(host);
+      renderer.mount({ container, options: resolved({ snap: "word" }), lines: [], ranges: [range] });
+      expect([...highlights.values()][0].values().next().value?.toString()).toBe("alpha");
+      renderer.unmount();
+      host.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("folds opacity into the fill via color-mix so coverage matches A/B (R28)", () => {
     const host = document.createElement("p");
     document.body.appendChild(host);

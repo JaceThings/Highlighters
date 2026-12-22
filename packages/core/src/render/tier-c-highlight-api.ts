@@ -1,6 +1,7 @@
 import type { Renderer, RenderContext } from "../types.js";
 import { hasGlobal } from "../internal/dom.js";
 import { detectHighlightApi } from "./tier-select.js";
+import { snapRangeToBounds } from "../geometry/snap.js";
 
 const STYLE_ID = "highlighters-highlight-api-styles";
 
@@ -35,7 +36,7 @@ export function createHighlightApiRenderer(): Renderer {
         highlight = new Highlight();
         if (visible) CSS.highlights.set(name, highlight);
       } else highlight.clear();
-      for (const range of ranges) highlight.add(range);
+      for (const range of ranges) highlight.add(snapRangeToBounds(range, options.snap));
     }
 
     const raw = String(options.color);
