@@ -78,12 +78,12 @@ function styleOverlayLayer(el: HTMLElement, blend: BlendMode): void {
   s.userSelect = "none";
 }
 
-export function createOverlayContainer(host: HTMLElement): HTMLElement {
-  const existing = host.querySelector<HTMLElement>(`:scope > [${OVERLAY_FLAG}]`);
+export function createOverlayContainer(host: HTMLElement, owner = ""): HTMLElement {
+  const existing = host.querySelector<HTMLElement>(`:scope > [${OVERLAY_FLAG}="${owner}"]`);
   if (existing) return existing;
 
   const container = host.ownerDocument.createElement("div");
-  container.setAttribute(OVERLAY_FLAG, "");
+  container.setAttribute(OVERLAY_FLAG, owner);
   styleOverlayLayer(container, "multiply");
   ensurePositioned(host);
   host.appendChild(container);

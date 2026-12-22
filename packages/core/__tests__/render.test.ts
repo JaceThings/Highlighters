@@ -1156,6 +1156,32 @@ describe("highlightSelection reflow", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps static marks in a separate body overlay when selection moves and clears", async () => {
+    const staticTarget = document.createElement("p");
+    staticTarget.textContent = "Static text";
+    document.body.appendChild(staticTarget);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      const staticMark = highlight(staticTarget, { renderer: "css", animation: { draw: false } });
+      selectWithin(target, 0, 5);
+      const selection = highlightSelection({ renderer: "css", fadeOnClear: true, animation: { draw: false } });
+      const staticContainer = document.body.querySelector(':scope > [data-highlighters-overlay=""]')!;
+      const selectionContainer = article.querySelector('[data-highlighters-overlay="selection"]')!;
+      expect(staticContainer).not.toBe(selectionContainer);
+      selectWithin(target, 0, 5);
+      document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      await flushRaf();
+      expect(staticContainer.parentElement).toBe(document.body);
+      expect(staticContainer.style.opacity).toBe("");
+      selection.remove();
+      staticMark.remove();
+    } finally {
+      rects.mockRestore();
+      staticTarget.remove();
+    }
+  });
+
   it("mounts the overlay on the selection anchor, not document.body", () => {
     const rects = vi.spyOn(Range.prototype, "getClientRects");
     rects.mockReturnValue(domRectList([dr(10, 100, 200, 18)]));

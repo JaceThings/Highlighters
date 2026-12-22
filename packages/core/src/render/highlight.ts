@@ -241,12 +241,12 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   let showing = true;
 
   const ensureAnchor = (anchor: HTMLElement): boolean => {
-    if (anchor === currentHost && container) return false;
+    if (container?.parentElement === anchor) return false;
     if (container) {
       ensurePositioned(anchor);
       anchor.appendChild(container);
     } else {
-      container = createOverlayContainer(anchor);
+      container = createOverlayContainer(anchor, "selection");
     }
     currentHost = anchor;
     return true;
