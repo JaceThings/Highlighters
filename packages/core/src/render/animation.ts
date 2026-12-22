@@ -3,9 +3,10 @@ import type {
   MarkGeometry,
   ResolvedAnimation,
   RenderEnvironment,
+  Box,
 } from "../types.js";
 import { hasGlobal } from "../internal/dom.js";
-import { setStyleOnce, setVendorPrefixed } from "./renderer.js";
+import { applyBoxPosition, hiddenDiv, setStyleOnce, setVendorPrefixed } from "./renderer.js";
 
 type Easer = (t: number) => number;
 
@@ -58,6 +59,7 @@ type BandFor = (seed: number) => HTMLElement | null;
 
 interface DrawItem {
   node: HTMLElement;
+  box: Box;
   full: string;
   build: (front: number) => string;
   width: number;
@@ -73,6 +75,7 @@ function drawItems(bandFor: BandFor, lines: MarkGeometry[], stagger: number): Dr
     if (!node) continue;
     items.push({
       node,
+      box: line.box,
       full: line.clipPath,
       build: line.clipAtFront,
       width: line.box.width,
@@ -100,7 +103,7 @@ export type DrawOnHandle = Disconnect & {
 };
 
 export function applyDrawOn(
-  _container: HTMLElement,
+  container: HTMLElement,
   bandFor: BandFor,
   lines: MarkGeometry[],
   animation: ResolvedAnimation,
@@ -116,6 +119,34 @@ export function applyDrawOn(
   let startTime = 0;
   let observer: IntersectionObserver | null = null;
   let played = false;
+  const sentinels: HTMLElement[] = [];
+
+  function stopWatching(): void {
+    observer?.disconnect();
+    observer = null;
+    for (const sentinel of sentinels.splice(0)) sentinel.remove();
+    inView.clear();
+  }
+
+  // A waiting band is clipped to nothing, which browsers never count as in view, so an unclipped twin is watched.
+  function placeSentinels(): void {
+    if (!observer) return;
+    for (const extra of sentinels.splice(items.length)) {
+      observer.unobserve(extra);
+      inView.delete(extra);
+      extra.remove();
+    }
+    for (let i = 0; i < items.length; i++) {
+      const existing = sentinels[i];
+      const sentinel = existing ?? hiddenDiv(container.ownerDocument);
+      applyBoxPosition(sentinel, items[i].box);
+      if (existing) continue;
+      sentinel.style.pointerEvents = "none";
+      sentinels.push(sentinel);
+      container.appendChild(sentinel);
+      observer.observe(sentinel);
+    }
+  }
 
   function frame(now: number): void {
     if (startTime === 0) startTime = now;
@@ -145,6 +176,7 @@ export function applyDrawOn(
   function play(): void {
     stop();
     played = true;
+    if (!animation.repeat) stopWatching();
     if (still || !animation.draw) {
       showFull(items);
       return;
@@ -155,17 +187,6 @@ export function applyDrawOn(
     startTime = 0;
     primeClosed(items);
     raf = requestAnimationFrame(frame);
-  }
-
-  function observeBands(previous: DrawItem[]): void {
-    if (!observer) return;
-    const nodes = new Set(items.map((it) => it.node));
-    for (const { node } of previous) {
-      if (nodes.has(node)) continue;
-      observer.unobserve(node);
-      inView.delete(node);
-    }
-    for (const node of nodes) observer.observe(node);
   }
 
   if (items.length === 0) played = true;
@@ -179,25 +200,19 @@ export function applyDrawOn(
       }
       if (wasInView || inView.size === 0 || (played && !animation.repeat)) return;
       play();
-      if (!animation.repeat) {
-        observer?.disconnect();
-        observer = null;
-      }
     }, { threshold: animation.threshold, rootMargin: animation.rootMargin });
-    observeBands([]);
+    placeSentinels();
   } else play();
 
   return Object.assign(() => {
     stop();
-    observer?.disconnect();
-    observer = null;
+    stopWatching();
     showFull(items);
   }, {
     retarget(next: MarkGeometry[], nextAnimation = animation): void {
-      const previous = items;
       animation = nextAnimation;
       items = drawItems(bandFor, next, animation.stagger);
-      observeBands(previous);
+      placeSentinels();
       if (raf !== 0) return;
       if (played) showFull(items);
       else primeClosed(items);

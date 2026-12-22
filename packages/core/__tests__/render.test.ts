@@ -709,13 +709,11 @@ describe("applyDrawOn", () => {
     disconnect();
   });
 
-  it("observes wrappers rather than the overlay and starts when a band enters view", () => {
+  it("watches an unclipped box per line and starts when one enters view", () => {
     let callback: ((entries: IntersectionObserverEntry[]) => void) | undefined;
     const observed = new Set<Element>();
     class FakeIO {
-      constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
-        callback = cb;
-      }
+      constructor(cb: (entries: IntersectionObserverEntry[]) => void) { callback = cb; }
       observe(node: Element) { observed.add(node); }
       unobserve(node: Element) { observed.delete(node); }
       disconnect() { observed.clear(); }
@@ -723,12 +721,25 @@ describe("applyDrawOn", () => {
     vi.stubGlobal("IntersectionObserver", FakeIO);
     const raf = vi.spyOn(globalThis, "requestAnimationFrame");
     try {
-      const handle = applyDrawOn(container, bandFor, [geometry(0)], { ...anim, draw: true, trigger: "in-view", duration: 200 }, fullEnv());
-      expect([...observed]).toEqual([wrapperOf(0)]);
-      expect(observed.has(container)).toBe(false);
-      callback?.([{ isIntersecting: true, target: wrapperOf(0) } as IntersectionObserverEntry]);
+      const lines = [geometry(0), geometry(20)];
+      const handle = applyDrawOn(container, bandFor, lines, { ...anim, draw: true, trigger: "in-view", duration: 200 }, fullEnv());
+      const sentinels = [...observed] as HTMLElement[];
+      expect(sentinels).toHaveLength(lines.length);
+      for (let i = 0; i < lines.length; i++) {
+        const sentinel = sentinels[i];
+        expect(sentinel).not.toBe(container);
+        expect(sentinel).not.toBe(wrapperOf(i));
+        expect(sentinel.style.clipPath).toBe("");
+        expect(sentinel.style.left).toBe(`${lines[i].box.x}px`);
+        expect(sentinel.style.top).toBe(`${lines[i].box.y}px`);
+        expect(sentinel.style.width).toBe(`${lines[i].box.width}px`);
+        expect(sentinel.style.height).toBe(`${lines[i].box.height}px`);
+      }
+      callback?.([{ isIntersecting: true, target: sentinels[0] } as IntersectionObserverEntry]);
       expect(raf).toHaveBeenCalled();
+      expect(sentinels.every((sentinel) => !container.contains(sentinel))).toBe(true);
       handle();
+      expect(container.children.length).toBe(2);
     } finally {
       raf.mockRestore();
       vi.unstubAllGlobals();
@@ -737,21 +748,27 @@ describe("applyDrawOn", () => {
 
   it("repeats in-view draw only after all bands leave and one re-enters", () => {
     let callback: ((entries: IntersectionObserverEntry[]) => void) | undefined;
+    const observed = new Set<Element>();
     class FakeIO {
       constructor(cb: (entries: IntersectionObserverEntry[]) => void) { callback = cb; }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
+      observe(node: Element) { observed.add(node); }
+      unobserve(node: Element) { observed.delete(node); }
+      disconnect() { observed.clear(); }
     }
     vi.stubGlobal("IntersectionObserver", FakeIO);
     const raf = vi.spyOn(globalThis, "requestAnimationFrame");
     try {
-      const handle = applyDrawOn(container, bandFor, [geometry(0), geometry(20)], { ...anim, draw: true, repeat: true, trigger: "in-view", duration: 200 }, fullEnv());
-      const first = wrapperOf(0);
-      const second = wrapperOf(1);
+      const lines = [geometry(0), geometry(20)];
+      const handle = applyDrawOn(container, bandFor, lines, { ...anim, draw: true, repeat: true, trigger: "in-view", duration: 200 }, fullEnv());
+      const initialSentinels = [...observed];
+      const first = initialSentinels[0];
+      const second = initialSentinels[1];
       callback?.([{ isIntersecting: true, target: first } as IntersectionObserverEntry]);
       const calls = raf.mock.calls.length;
       callback?.([{ isIntersecting: true, target: second } as IntersectionObserverEntry]);
+      expect(raf).toHaveBeenCalledTimes(calls);
+      handle.retarget(lines);
+      expect([...observed]).toEqual(initialSentinels);
       expect(raf).toHaveBeenCalledTimes(calls);
       callback?.([
         { isIntersecting: false, target: first } as IntersectionObserverEntry,
@@ -760,6 +777,8 @@ describe("applyDrawOn", () => {
       callback?.([{ isIntersecting: true, target: second } as IntersectionObserverEntry]);
       expect(raf).toHaveBeenCalledTimes(calls + 1);
       handle();
+      expect(observed.size).toBe(0);
+      expect(container.children.length).toBe(2);
     } finally {
       raf.mockRestore();
       vi.unstubAllGlobals();
