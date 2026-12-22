@@ -217,11 +217,9 @@ function mountMark(
     rebuild: (opts) => {
       const switched = opts.renderer !== resolved.renderer;
       Object.assign(resolved, opts);
-      if (collect) {
-        activeRanges = collect();
-        cached = null;
-      }
+      if (collect) activeRanges = collect();
       if (collect || switched) {
+        cached = null;
         const nextTier = tierFor(resolved);
         if (nextTier !== renderer.tier) {
           renderer.unmount();

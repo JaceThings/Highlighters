@@ -1326,6 +1326,30 @@ describe("highlight", () => {
     expect(after).toBe(before);
   });
 
+  it("re-measures when switching back from the Highlight API renderer", () => {
+    class StubHighlight extends Set<Range> {}
+    const highlights = new Map<string, StubHighlight>();
+    vi.stubGlobal("CSS", { supports: () => true, highlights });
+    vi.stubGlobal("Highlight", StubHighlight);
+    let top = 100;
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(() =>
+      domRectList([dr(10, top, 200, 18)]),
+    );
+    try {
+      const handle = highlight(target, { renderer: "svg", animation: { draw: false } });
+      const overlay = document.body.querySelector<HTMLElement>("[data-highlighters-overlay]")!;
+      expect(htmlElement(overlay.firstElementChild).style.top).toBe("98px");
+      handle.update({ renderer: "highlight-api" });
+      top = 110;
+      handle.update({ renderer: "css" });
+      expect(htmlElement(overlay.firstElementChild).style.top).toBe("108px");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("switches renderer tiers when update changes the renderer option", () => {
     const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
     try {
