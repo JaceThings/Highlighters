@@ -15,6 +15,7 @@ import { createCssRenderer, poolGradientToCss } from "../src/render/tier-b-css.j
 import { createSvgRenderer } from "../src/render/tier-a-svg.js";
 import { createHighlightApiRenderer } from "../src/render/tier-c-highlight-api.js";
 import { createMarkHandle } from "../src/render/mark-handle.js";
+import { createMutationWatcher } from "../src/targeting/observers.js";
 import { highlight, highlightAll, highlightSelection, group } from "../src/render/highlight.js";
 import { resolveOptions } from "../src/config/merge.js";
 import type {
@@ -945,6 +946,24 @@ describe("highlight", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it("ignores creation of shared SVG defs as an owned mutation", async () => {
+    vi.useFakeTimers();
+    const changed = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const container = createOverlayContainer(host);
+    const watcher = createMutationWatcher(document.body, changed);
+    const renderer = createSvgRenderer();
+    renderer.mount({ container, options: resolved(), lines: [geometry(0)], ranges: [] });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(changed).not.toHaveBeenCalled();
+    watcher();
+    renderer.unmount();
+    host.remove();
+    document.getElementById("highlighters-shared-defs")?.remove();
+    vi.useRealTimers();
   });
 
   it("highlightAll ignores its own overlay mutations", async () => {

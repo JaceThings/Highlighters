@@ -1,17 +1,15 @@
 import type { Renderer, ResolvedOptions } from "../types.js";
 import { clamp } from "../internal/math.js";
-import { createBandRenderer, fillParent, hiddenDiv, setStyleOnce, setVendorPrefixed } from "./renderer.js";
+import { SHARED_DEFS_ID, createBandRenderer, fillParent, hiddenDiv, setStyleOnce, setVendorPrefixed } from "./renderer.js";
 import { poolGradientToCss } from "./tier-b-css.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const SHARED_SVG_ID = "highlighters-shared-defs";
-
 function getSharedDefs(doc: Document): SVGDefsElement {
-  const defs = doc.getElementById(SHARED_SVG_ID)?.querySelector<SVGDefsElement>("defs");
+  const defs = doc.getElementById(SHARED_DEFS_ID)?.querySelector<SVGDefsElement>("defs");
   if (defs) return defs;
 
   const svg = doc.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("id", SHARED_SVG_ID);
+  svg.setAttribute("id", SHARED_DEFS_ID);
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");

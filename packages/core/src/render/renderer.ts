@@ -11,7 +11,8 @@ import { effectiveInk } from "./blend.js";
 
 const OVERLAY_FLAG = "data-highlighters-overlay";
 const LAYER_FLAG = "data-highlighters-layer";
-export const OWN_NODE_SELECTOR = `[${OVERLAY_FLAG}],[${LAYER_FLAG}]`;
+export const SHARED_DEFS_ID = "highlighters-shared-defs";
+export const OWN_NODE_SELECTOR = `[${OVERLAY_FLAG}],[${LAYER_FLAG}],#${SHARED_DEFS_ID}`;
 
 const appliedStyles = new WeakMap<HTMLElement, Record<string, string>>();
 
