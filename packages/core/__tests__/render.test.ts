@@ -625,6 +625,31 @@ describe("applyDrawOn", () => {
     disconnect();
   });
 
+  it("keeps a steep cubic-bezier draw front moving forwards", () => {
+    vi.useFakeTimers();
+    const handle = applyDrawOn(container, bandFor, [geometry(0)], { ...anim, draw: true, trigger: "immediate", stagger: 0, duration: 200, easing: "cubic-bezier(1,0,0,1)" }, fullEnv());
+    const fronts: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      vi.advanceTimersByTime(10);
+      const match = /H([\d.]+)/.exec(wrapperOf(0).style.clipPath);
+      if (match) fronts.push(Number(match[1]));
+    }
+    expect(fronts.every((front, i) => i === 0 || front >= fronts[i - 1])).toBe(true);
+    handle();
+  });
+
+  it("retargets a new band without showing its full clip for a frame", () => {
+    vi.useFakeTimers();
+    const handle = applyDrawOn(container, bandFor, [geometry(0)], { ...anim, draw: true, trigger: "immediate", stagger: 0, duration: 200 }, fullEnv());
+    vi.advanceTimersByTime(60);
+    const added = document.createElement("div");
+    container.appendChild(added);
+    bands.set(40, added);
+    handle.retarget([geometry(0), geometry(40)]);
+    expect(added.style.clipPath).not.toBe(geometry(40).clipPath);
+    handle();
+  });
+
   it("survives a reflow that resets the ink clip mid-draw - no flash to full, no restart", () => {
     vi.useFakeTimers();
     const handle = applyDrawOn(container, bandFor, [geometry(0)], { ...anim, draw: true, trigger: "immediate", stagger: 0, duration: 200 }, fullEnv());

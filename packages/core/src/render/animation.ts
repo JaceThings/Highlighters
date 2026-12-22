@@ -39,6 +39,16 @@ function cubicBezierEaser(p1x: number, p1y: number, p2x: number, p2y: number): E
       if (Math.abs(d) < 1e-6) break;
       t -= err / d;
     }
+    if (t < 0 || t > 1 || Math.abs(sampleX(t) - x) >= 1e-3) {
+      let low = 0;
+      let high = 1;
+      for (let i = 0; i < 20; i++) {
+        t = (low + high) / 2;
+        if (sampleX(t) < x) low = t;
+        else high = t;
+      }
+      t = (low + high) / 2;
+    }
     return sampleY(t);
   };
 }
@@ -117,6 +127,7 @@ export function applyDrawOn(
   let fadeMs = 0;
   let raf = 0;
   let startTime = 0;
+  let last = 0;
   let observer: IntersectionObserver | null = null;
   let played = false;
   const sentinels: HTMLElement[] = [];
@@ -148,8 +159,7 @@ export function applyDrawOn(
     }
   }
 
-  function frame(now: number): void {
-    if (startTime === 0) startTime = now;
+  function paint(now: number): boolean {
     let done = true;
     for (const it of items) {
       const elapsed = now - startTime - it.startMs;
@@ -165,7 +175,13 @@ export function applyDrawOn(
       setVendorPrefixed(it.node, "clip-path", it.build(front));
       setStyleOnce(it.node, "opacity", elapsed >= fadeMs ? "" : (Math.max(0, elapsed) / fadeMs).toFixed(3));
     }
-    raf = done ? 0 : requestAnimationFrame(frame);
+    return done;
+  }
+
+  function frame(now: number): void {
+    if (startTime === 0) startTime = now;
+    last = now;
+    raf = paint(now) ? 0 : requestAnimationFrame(frame);
   }
 
   function stop(): void {
@@ -185,6 +201,7 @@ export function applyDrawOn(
     duration = Math.max(1, animation.duration);
     fadeMs = Math.min(FADE_IN_MS, duration * 0.5);
     startTime = 0;
+    last = 0;
     primeClosed(items);
     raf = requestAnimationFrame(frame);
   }
@@ -213,7 +230,11 @@ export function applyDrawOn(
       animation = nextAnimation;
       items = drawItems(bandFor, next, animation.stagger);
       placeSentinels();
-      if (raf !== 0) return;
+      if (raf !== 0) {
+        if (last !== 0) paint(last);
+        else primeClosed(items);
+        return;
+      }
       if (played) showFull(items);
       else primeClosed(items);
     },
