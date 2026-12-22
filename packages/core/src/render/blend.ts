@@ -54,7 +54,10 @@ function resolveRgba(color: string, doc: Document): Rgba | null {
     probe.fillRect(0, 0, 1, 1);
     const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
     return [r, g, b, a / 255];
-  } catch { probe = undefined; return null; }
+  } catch {
+    probe = undefined;
+    return null;
+  }
 }
 
 function backdropIsLight(el: Element | null, doc: Document): boolean {
@@ -77,8 +80,7 @@ export function effectiveInk(
   if (vivid) return { layer: vivid === "screen" ? "screen" : "normal", color };
   if (blendMode !== "multiply") return { layer: null, color };
   const ink = resolveRgba(color, doc);
-  const min = ink && Math.min(ink[0], ink[1], ink[2]);
-  if (min === null || min === undefined || min < NEAR_WHITE_MIN) return { layer: null, color };
+  if (ink === null || Math.min(ink[0], ink[1], ink[2]) < NEAR_WHITE_MIN) return { layer: null, color };
   return backdropIsLight(backdrop, doc)
     ? { layer: null, color: OFF_WHITE }
     : { layer: "normal", color };

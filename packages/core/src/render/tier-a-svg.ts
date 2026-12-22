@@ -4,6 +4,7 @@ import { SHARED_DEFS_ID, createBandRenderer, fillParent, hiddenDiv, setStyleOnce
 import { poolGradientToCss } from "./tier-b-css.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+
 function getSharedDefs(doc: Document): SVGDefsElement {
   const defs = doc.getElementById(SHARED_DEFS_ID)?.querySelector<SVGDefsElement>("defs");
   if (defs) return defs;
