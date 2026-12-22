@@ -338,6 +338,27 @@ describe("createCssRenderer", () => {
     }
   });
 
+  it("hides vivid escape bands through updates and shows them again", () => {
+    const mark = document.createElement("p");
+    mark.textContent = "vivid mark";
+    document.body.appendChild(mark);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 80, 18)]));
+    try {
+      const handle = highlight(mark, { renderer: "css", vivid: true, animation: { draw: false } });
+      const band = document.querySelector<HTMLElement>("[data-highlighters-layer] > div")!;
+      handle.hide();
+      expect(band.style.visibility).toBe("hidden");
+      handle.update({ opacity: 0.3 });
+      expect(band.style.visibility).toBe("hidden");
+      handle.show();
+      expect(band.style.visibility).toBe("");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      mark.remove();
+    }
+  });
+
   it("under vivid, mounts bands into a normal escape layer beside the multiply container", () => {
     const renderer = createCssRenderer();
     const container = createOverlayContainer(host);
@@ -1182,6 +1203,54 @@ describe("highlightSelection reflow", () => {
     }
   });
 
+  it("reattaches a selection overlay after its article is wiped", async () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    selectWithin(target, 0, 5);
+    const handle = highlightSelection({ renderer: "css", animation: { draw: false } });
+    document.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    await flushRaf();
+    article.innerHTML = "<p>new</p>";
+    const next = article.querySelector("p")!;
+    selectWithin(next, 0, 3);
+    document.dispatchEvent(new Event("selectionchange"));
+    await flushRaf();
+    const overlay = article.querySelector("[data-highlighters-overlay]");
+    expect(overlay).not.toBeNull();
+    expect(overlay!.children.length).toBeGreaterThan(0);
+    handle.remove();
+    rects.mockRestore();
+  });
+
+  it("keeps static overlays on body when a selection moves into a positioned section", async () => {
+    const staticTarget = document.createElement("p");
+    staticTarget.textContent = "static";
+    document.body.appendChild(staticTarget);
+    const section = document.createElement("section");
+    section.style.position = "relative";
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "selection";
+    section.appendChild(paragraph);
+    document.body.appendChild(section);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      const staticMark = highlight(staticTarget, { renderer: "css", animation: { draw: false } });
+      const staticContainer = document.body.querySelector(':scope > [data-highlighters-overlay=""]')!;
+      selectWithin(target, 0, 5);
+      const selection = highlightSelection({ renderer: "css", animation: { draw: false } });
+      selectWithin(paragraph, 0, 3);
+      document.dispatchEvent(new Event("selectionchange"));
+      await flushRaf();
+      expect(staticContainer.parentElement).toBe(document.body);
+      selection.remove();
+      staticMark.remove();
+    } finally {
+      rects.mockRestore();
+      staticTarget.remove();
+      section.remove();
+    }
+  });
+
   it("mounts the overlay on the selection anchor, not document.body", () => {
     const rects = vi.spyOn(Range.prototype, "getClientRects");
     rects.mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
@@ -1302,6 +1371,32 @@ describe("highlightSelection reflow", () => {
 describe("Tier C (Custom Highlight API)", () => {
   afterEach(() => {
     document.getElementById("highlighters-highlight-api-styles")?.remove();
+  });
+
+  it("setVisible removes and restores its native Highlight registration", () => {
+    class StubHighlight extends Set<Range> {}
+    const highlights = new Map<string, StubHighlight>();
+    vi.stubGlobal("CSS", { supports: () => true, highlights });
+    vi.stubGlobal("Highlight", StubHighlight);
+    try {
+      const host = document.createElement("p");
+      host.textContent = "highlight api";
+      document.body.appendChild(host);
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      const renderer = createHighlightApiRenderer();
+      const container = createOverlayContainer(host);
+      renderer.mount({ container, options: resolved(), lines: [], ranges: [range] });
+      expect(highlights.size).toBe(1);
+      renderer.setVisible?.(false);
+      expect(highlights.size).toBe(0);
+      renderer.setVisible?.(true);
+      expect(highlights.size).toBe(1);
+      renderer.unmount();
+      host.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("folds opacity into the fill via color-mix so coverage matches A/B (R28)", () => {
