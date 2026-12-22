@@ -17,7 +17,7 @@ export interface MarkHandleInit {
   reflow: Disconnect;
   cleanup?: Disconnect[];
   replay?: () => void;
-  retarget?: (lines: RenderContext["lines"]) => void;
+  retarget?: (lines: RenderContext["lines"], animation: ResolvedOptions["animation"]) => void;
   userOptions?: HighlightOptions;
   rebuild: (options: ResolvedOptions) => RenderContext;
 }
@@ -62,7 +62,7 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
       resolved = resolveOptions(userOptions);
       const ctx = rebuild(resolved);
       renderer.update(ctx);
-      retarget?.(ctx.lines);
+      retarget?.(ctx.lines, resolved.animation);
     },
 
     remove(): void {

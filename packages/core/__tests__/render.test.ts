@@ -689,6 +689,82 @@ describe("applyDrawOn", () => {
     disconnect();
   });
 
+  it("observes wrappers rather than the overlay and starts when a band enters view", () => {
+    let callback: ((entries: IntersectionObserverEntry[]) => void) | undefined;
+    const observed = new Set<Element>();
+    class FakeIO {
+      constructor(cb: (entries: IntersectionObserverEntry[]) => void) {
+        callback = cb;
+      }
+      observe(node: Element) { observed.add(node); }
+      unobserve(node: Element) { observed.delete(node); }
+      disconnect() { observed.clear(); }
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame");
+    try {
+      const handle = applyDrawOn(container, bandFor, [geometry(0)], { ...anim, draw: true, trigger: "in-view", duration: 200 }, fullEnv());
+      expect([...observed]).toEqual([wrapperOf(0)]);
+      expect(observed.has(container)).toBe(false);
+      callback?.([{ isIntersecting: true, target: wrapperOf(0) } as IntersectionObserverEntry]);
+      expect(raf).toHaveBeenCalled();
+      handle();
+    } finally {
+      raf.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("repeats in-view draw only after all bands leave and one re-enters", () => {
+    let callback: ((entries: IntersectionObserverEntry[]) => void) | undefined;
+    class FakeIO {
+      constructor(cb: (entries: IntersectionObserverEntry[]) => void) { callback = cb; }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("IntersectionObserver", FakeIO);
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame");
+    try {
+      const handle = applyDrawOn(container, bandFor, [geometry(0), geometry(20)], { ...anim, draw: true, repeat: true, trigger: "in-view", duration: 200 }, fullEnv());
+      const first = wrapperOf(0);
+      const second = wrapperOf(1);
+      callback?.([{ isIntersecting: true, target: first } as IntersectionObserverEntry]);
+      const calls = raf.mock.calls.length;
+      callback?.([{ isIntersecting: true, target: second } as IntersectionObserverEntry]);
+      expect(raf).toHaveBeenCalledTimes(calls);
+      callback?.([
+        { isIntersecting: false, target: first } as IntersectionObserverEntry,
+        { isIntersecting: false, target: second } as IntersectionObserverEntry,
+      ]);
+      callback?.([{ isIntersecting: true, target: second } as IntersectionObserverEntry]);
+      expect(raf).toHaveBeenCalledTimes(calls + 1);
+      handle();
+    } finally {
+      raf.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("replays a newly enabled draw animation on show", () => {
+    const text = document.createElement("p");
+    text.textContent = "replay animation";
+    document.body.appendChild(text);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      const handle = highlight(text, { renderer: "css", animation: { draw: false } });
+      handle.update({ animation: { draw: true } });
+      handle.show();
+      const overlay = document.body.querySelector<HTMLElement>(':scope > [data-highlighters-overlay=""]')!;
+      const wrapper = htmlElement(overlay.lastElementChild);
+      expect(wrapper.style.clipPath).toContain("M 0 0 Z");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      text.remove();
+    }
+  });
+
   it("an armed in-view mark stays parked closed across a reflow (no pre-view flash)", () => {
     class FakeIO {
       constructor(public cb: (e: { isIntersecting: boolean }[]) => void) {}

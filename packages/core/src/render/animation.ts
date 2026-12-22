@@ -99,35 +99,23 @@ function primeClosed(items: DrawItem[]): void {
 }
 
 export type DrawOnHandle = Disconnect & {
-  retarget: (lines: MarkGeometry[]) => void;
+  retarget: (lines: MarkGeometry[], animation?: ResolvedAnimation) => void;
   replay: () => void;
 };
 
 export function applyDrawOn(
-  container: HTMLElement,
+  _container: HTMLElement,
   bandFor: BandFor,
   lines: MarkGeometry[],
   animation: ResolvedAnimation,
   env: RenderEnvironment,
 ): DrawOnHandle {
+  const still = env.prefersReducedMotion || !hasGlobal("requestAnimationFrame");
+  const inView = new Set<Element>();
   let items = drawItems(bandFor, lines, animation.stagger);
-  const inert =
-    items.length === 0 ||
-    env.prefersReducedMotion ||
-    !animation.draw ||
-    !hasGlobal("requestAnimationFrame");
-
-  if (inert) {
-    showFull(items);
-    return Object.assign(() => {}, {
-      retarget: (next: MarkGeometry[]) => showFull(drawItems(bandFor, next, animation.stagger)),
-      replay: () => showFull(items),
-    });
-  }
-
-  const ease = parseEasing(animation.easing);
-  const duration = Math.max(1, animation.duration);
-  const fadeMs = Math.min(FADE_IN_MS, duration * 0.5);
+  let ease = parseEasing(animation.easing);
+  let duration = 1;
+  let fadeMs = 0;
   let raf = 0;
   let startTime = 0;
   let observer: IntersectionObserver | null = null;
@@ -153,58 +141,71 @@ export function applyDrawOn(
     raf = done ? 0 : requestAnimationFrame(frame);
   }
 
-  function play(): void {
-    startTime = 0;
-    primeClosed(items);
-    raf = requestAnimationFrame(frame);
-  }
-
   function stop(): void {
     if (raf) cancelAnimationFrame(raf);
     raf = 0;
   }
 
-  if (animation.trigger === "in-view" && hasGlobal("IntersectionObserver")) {
-    primeClosed(items);
-    observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((e) => e.isIntersecting)) return;
-        if (played && !animation.repeat) return;
-        if (animation.repeat) stop();
-        played = true;
-        play();
-        if (!animation.repeat) {
-          observer?.disconnect();
-          observer = null;
-        }
-      },
-      { threshold: animation.threshold, rootMargin: animation.rootMargin },
-    );
-    observer.observe(container);
-  } else {
+  function play(): void {
+    stop();
     played = true;
-    play();
+    if (still || !animation.draw) {
+      showFull(items);
+      return;
+    }
+    ease = parseEasing(animation.easing);
+    duration = Math.max(1, animation.duration);
+    fadeMs = Math.min(FADE_IN_MS, duration * 0.5);
+    startTime = 0;
+    primeClosed(items);
+    raf = requestAnimationFrame(frame);
   }
 
-  return Object.assign(
-    () => {
-      stop();
-      observer?.disconnect();
-      observer = null;
-      showFull(items);
+  function observeBands(previous: DrawItem[]): void {
+    if (!observer) return;
+    const nodes = new Set(items.map((it) => it.node));
+    for (const { node } of previous) {
+      if (nodes.has(node)) continue;
+      observer.unobserve(node);
+      inView.delete(node);
+    }
+    for (const node of nodes) observer.observe(node);
+  }
+
+  if (items.length === 0) played = true;
+  else if (!still && animation.draw && animation.trigger === "in-view" && hasGlobal("IntersectionObserver")) {
+    primeClosed(items);
+    observer = new IntersectionObserver((entries) => {
+      const wasInView = inView.size > 0;
+      for (const entry of entries) {
+        if (entry.isIntersecting) inView.add(entry.target);
+        else inView.delete(entry.target);
+      }
+      if (wasInView || inView.size === 0 || (played && !animation.repeat)) return;
+      play();
+      if (!animation.repeat) {
+        observer?.disconnect();
+        observer = null;
+      }
+    }, { threshold: animation.threshold, rootMargin: animation.rootMargin });
+    observeBands([]);
+  } else play();
+
+  return Object.assign(() => {
+    stop();
+    observer?.disconnect();
+    observer = null;
+    showFull(items);
+  }, {
+    retarget(next: MarkGeometry[], nextAnimation = animation): void {
+      const previous = items;
+      animation = nextAnimation;
+      items = drawItems(bandFor, next, animation.stagger);
+      observeBands(previous);
+      if (raf !== 0) return;
+      if (played) showFull(items);
+      else primeClosed(items);
     },
-    {
-      retarget(next: MarkGeometry[]): void {
-        items = drawItems(bandFor, next, animation.stagger);
-        if (raf !== 0) return;
-        if (played) showFull(items);
-        else primeClosed(items);
-      },
-      replay(): void {
-        stop();
-        played = true;
-        play();
-      },
-    },
-  );
+    replay: play,
+  });
 }
