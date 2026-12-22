@@ -1,5 +1,43 @@
 # @highlighters/core
 
+## 2.1.2
+
+### Patch Changes
+
+- f995d69: Faster on large pages. Medians in Chromium:
+
+  - Clearing a 1,000-paragraph selection blocked the page for 27.9 s and now takes 4.4 ms.
+  - Updating a selection on a 2,000-paragraph page drops from 69 ms to about 0.25 ms per frame.
+  - Mounting 300 marks on the Custom Highlight API drops from 3,330 ms to 146 ms, because marks the browser paints itself are no longer measured.
+  - Removing `highlightAll` from 500 paragraphs drops from 663 ms to about 12 ms.
+  - Draw-on over 400 lines drops from 14.4 ms to 6.0 ms per frame, and text search over 2,000 paragraphs from 30 ms to 12.6 ms.
+
+- f995d69: Bug fixes for marks and their options:
+
+  - Hiding one mark no longer hides its neighbours, and removing one no longer detaches an overlay that another mark still uses. The last `remove()` also takes the shared SVG definitions with it.
+  - `update({ renderer })` now switches the renderer instead of being ignored. `highlightAll` started on an empty page moves to the faster renderer as text loads, and survives the page body being replaced.
+  - `highlightAll` skips excluded elements inside marked ones, and no longer re-measures the page after adding its own SVG definitions.
+  - Marks with `trigger: "in-view"` now draw on long pages. The page-sized overlay was being watched instead of the mark.
+  - Content that moves mid-draw no longer flashes bands fully painted, and steep easings no longer run backwards.
+  - The Custom Highlight API renderer now respects `snap`.
+  - An empty glow colour uses the ink colour, out-of-range animation thresholds are clamped instead of throwing, and white ink reads modern colour spaces such as `oklch`.
+
+- f995d69: Bug fixes for where marks land:
+
+  - Bands fit the text instead of the boxes around it, so a short paragraph inside a `<div>` no longer gets a full-width band. Large headings are painted, and hidden text and SVG titles are not.
+  - Marks inside a uniformly scaled container line up with the text instead of being drawn at a multiple of its offset and size.
+  - Marks follow text that changes inside or before them, whether the target is an element, a `Range`, a text query or the live selection. They also follow fonts that finish loading after the mark is drawn.
+  - Reusing a `Range` after passing it to `highlight()` no longer moves the mark.
+  - Text search no longer matches across paragraphs, list items or line breaks, so "one" and "two" in neighbouring items are not found as "onetwo", and `\b` works between them.
+
+- f995d69: Bug fixes for `highlightSelection`:
+
+  - The live selection has its own overlay, so clearing it no longer fades static marks, and it is reattached if the page replaces its container.
+  - The clear fade finishes when the caret moves during it, instead of leaving the old mark painted.
+  - Selections in a second article, or outside any article, no longer paint full-width bands.
+  - Shading runs the right way when one end of the selection contains the other.
+  - Word snapping stays on the selected line and handles punctuation, combining marks and rare CJK characters.
+
 ## 2.1.1
 
 ### Patch Changes
