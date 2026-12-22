@@ -84,6 +84,13 @@ function blockOf(el: Element): Element {
   return current;
 }
 
+function contentRoots(ranges: Range[]): Set<Element> {
+  const ends = new Set(ranges.flatMap((range) => [elementOf(range.startContainer), elementOf(range.endContainer)]));
+  const roots = new Set<Element>();
+  for (const el of ends) if (el) roots.add(blockOf(el));
+  return roots;
+}
+
 function hostFor(ranges: Range[]): HTMLElement | null {
   for (const range of ranges) {
     const el = elementOf(range.commonAncestorContainer);
@@ -192,7 +199,7 @@ function mountMark(
   };
   const watch = (): Disconnect => {
     if (renderer.tier === "highlight-api") return observeContent(new Set(elements), refresh);
-    const stopContent = observeContent(new Set(elements.map(blockOf)), refresh);
+    const stopContent = collect ? () => {} : observeContent(contentRoots(activeRanges), refresh);
     const stopReflow = createReflowObserver(reflowTargets(host, activeRanges), refresh);
     return () => { stopContent(); stopReflow(); };
   };
@@ -280,6 +287,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   let currentHost: HTMLElement | null = null;
   let container: HTMLElement | null = null;
   let reflowDisconnect: Disconnect = () => {};
+  let contentDisconnect: Disconnect = () => {};
   let renderer: Renderer | null = null;
   let currentRanges: Range[] = [];
   let rafId = 0;
@@ -366,6 +374,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i).cloneRange());
     }
     const painted = excludeMarkedSubtrees(ranges);
+    if (painted.length === 0) contentDisconnect();
     const cleared = painted.length === 0 && currentRanges.length > 0;
     currentRanges = painted;
 
@@ -398,6 +407,10 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
           if (currentRanges.length > 0) renderNow();
         });
       }
+      contentDisconnect();
+      contentDisconnect = observeContent(contentRoots(painted), () => {
+        if (currentRanges.length > 0) renderNow();
+      });
     }
     if (!container) return;
 
@@ -463,6 +476,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       if (rafId) cancelAnimationFrame(rafId);
       if (clearTimer !== null) clearTimeout(clearTimer);
       reflowDisconnect();
+      contentDisconnect();
       document.removeEventListener("selectionchange", onSelectionChange);
       if (tracker) {
         document.removeEventListener("pointerdown", onPointerDown, true);
