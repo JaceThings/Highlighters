@@ -29,6 +29,10 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
   let resolved = init.options;
   let showing = true;
   let removed = false;
+  const setVisible = (visible: boolean): void => {
+    if (renderer.setVisible) renderer.setVisible(visible);
+    else container.style.visibility = visible ? "" : "hidden";
+  };
 
   return {
     get tier(): RendererTier {
@@ -38,14 +42,14 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
     show(): void {
       if (removed) return;
       showing = true;
-      container.style.visibility = "";
+      setVisible(true);
       replay?.();
     },
 
     hide(): void {
       if (removed) return;
       showing = false;
-      container.style.visibility = "hidden";
+      setVisible(false);
     },
 
     isShowing(): boolean {
@@ -59,7 +63,6 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
       const ctx = rebuild(resolved);
       renderer.update(ctx);
       retarget?.(ctx.lines);
-      container.style.visibility = showing ? "" : "hidden";
     },
 
     remove(): void {

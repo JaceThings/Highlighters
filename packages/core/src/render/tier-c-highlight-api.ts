@@ -20,6 +20,7 @@ export function createHighlightApiRenderer(): Renderer {
   const name = `highlighters-${++highlightSeq}`;
   const ownRule = new RegExp(`\\s*::highlight\\(${name}\\)\\s*\\{[^}]*\\}`, "g");
   let highlight: Highlight | null = null;
+  let visible = true;
   let styleEl: HTMLStyleElement | null = null;
 
   function writeRule(rule: string): void {
@@ -30,8 +31,10 @@ export function createHighlightApiRenderer(): Renderer {
 
   function render({ container, options, ranges }: RenderContext): void {
     if (detectHighlightApi()) {
-      if (!highlight) CSS.highlights.set(name, (highlight = new Highlight()));
-      else highlight.clear();
+      if (!highlight) {
+        highlight = new Highlight();
+        if (visible) CSS.highlights.set(name, highlight);
+      } else highlight.clear();
       for (const range of ranges) highlight.add(range);
     }
 
@@ -49,6 +52,12 @@ export function createHighlightApiRenderer(): Renderer {
     mount: render,
     update: render,
     bandFor: () => null,
+    setVisible(next) {
+      visible = next;
+      if (!highlight) return;
+      if (next) CSS.highlights.set(name, highlight);
+      else CSS.highlights.delete(name);
+    },
     unmount(): void {
       if (detectHighlightApi()) CSS.highlights.delete(name);
       highlight = null;
