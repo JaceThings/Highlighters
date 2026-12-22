@@ -860,4 +860,17 @@ describe("snapRangeToBounds", () => {
     const snapped = snapRangeToBounds(r, "line");
     expect(snapped.toString()).toBe("word");
   });
+
+  it("does not consume the previous word when the selection starts on punctuation", () => {
+    expect(snapRangeToBounds(rangeOver("foo, bar", 3, 8), "word").toString()).toBe(", bar");
+  });
+
+  it("does not consume the following word when the selection ends on punctuation", () => {
+    expect(snapRangeToBounds(rangeOver("(foo", 0, 1), "word").toString()).toBe("(");
+  });
+
+  it("keeps combining marks within words", () => {
+    expect(snapRangeToBounds(rangeOver("हिन्दी भाषा", 0, 1), "word").toString()).toBe("हिन्दी");
+    expect(snapRangeToBounds(rangeOver("cafe\u0301s", 0, 1), "word").toString()).toBe("cafe\u0301s");
+  });
 });
