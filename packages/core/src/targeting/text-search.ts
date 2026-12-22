@@ -1,6 +1,4 @@
 import {
-  FILTER_ACCEPT,
-  FILTER_REJECT,
   SHOW_TEXT,
   hasDomWithRange,
   isInNonRenderedSubtree,
@@ -18,10 +16,9 @@ function collectText(root: Node): CollectedText {
   const starts: number[] = [];
   let text = "";
 
-  const walker = document.createTreeWalker(root, SHOW_TEXT, {
-    acceptNode: (n) => (isInNonRenderedSubtree(n) ? FILTER_REJECT : FILTER_ACCEPT),
-  });
+  const walker = document.createTreeWalker(root, SHOW_TEXT);
   for (let node = nextTextNode(walker); node; node = nextTextNode(walker)) {
+    if (isInNonRenderedSubtree(node)) continue;
     nodes.push(node);
     starts.push(text.length);
     text += node.data;
