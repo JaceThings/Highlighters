@@ -650,6 +650,40 @@ describe("highlightAll include and exclude", () => {
 });
 
 describe("line rect collection", () => {
+  it("measures a single nested text run instead of its wrapper box", () => {
+    const body = setBody(`<blockquote><p>wrapped text</p></blockquote>`);
+    const range = document.createRange();
+    range.selectNodeContents(body.querySelector("blockquote")!);
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      return domRectList([this.commonAncestorContainer instanceof Text ? rect(12, 20, 80, 18) : rect(0, 0, 600, 120)]);
+    });
+    expect(rangesToLineRects([range])).toMatchObject([{ left: 12, top: 20, width: 80, height: 18 }]);
+  });
+
+  it("keeps a tall heading line rather than rejecting it as a bbox artifact", () => {
+    const body = setBody(`<p>small</p><h1>heading</h1><p>small</p>`);
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([rect(0, 0, 30, 10), rect(0, 20, 80, 50), rect(0, 80, 30, 10)]));
+    expect(rangesToLineRects([range])).toHaveLength(3);
+  });
+
+  it("omits hidden text, but retains display:contents text", () => {
+    const body = setBody(`<p style="visibility:hidden">hidden</p><p><span style="display:contents">contents</span></p><p id="check">check</p>`);
+    const hidden = document.createRange();
+    hidden.selectNodeContents(body.querySelector("p")!);
+    const check = body.querySelector("#check")!;
+    check.checkVisibility = () => false;
+    const checkRange = document.createRange();
+    checkRange.selectNodeContents(check);
+    const contentsRange = document.createRange();
+    contentsRange.selectNodeContents(body.querySelector("[style*='contents']")!);
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([rect(0, 0, 30, 10)]));
+    expect(rangesToLineRects([hidden])).toEqual([]);
+    expect(rangesToLineRects([checkRange])).toEqual([]);
+    expect(rangesToLineRects([contentsRange])).toHaveLength(1);
+  });
+
   it("measures only visible text when the range has hidden text", () => {
     const body = setBody(`<p>seen <span style="visibility:hidden">hidden</span></p>`);
     const range = document.createRange();
