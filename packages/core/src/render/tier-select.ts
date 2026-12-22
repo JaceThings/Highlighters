@@ -21,7 +21,7 @@ const SSR_ENVIRONMENT: RenderEnvironment = {
   degradeThreshold: DEFAULT_DEGRADE_THRESHOLD,
 };
 
-function cssSupports(property: string, value: string): boolean {
+export function cssSupports(property: string, value: string): boolean {
   try {
     return hasGlobal("CSS") && CSS.supports(property, value);
   } catch {

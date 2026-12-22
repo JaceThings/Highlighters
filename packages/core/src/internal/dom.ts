@@ -20,14 +20,24 @@ export function nextTextNode(walker: TreeWalker): Text | null {
 }
 
 export const SHOW_TEXT = 0x4;
-export const FILTER_ACCEPT = 1;
-export const FILTER_REJECT = 2;
+const SHOW_ELEMENT = 0x1;
 
-const NON_RENDERED_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD", "TITLE"]);
+function breaksLine(el: Element): boolean {
+  return el.tagName === "BR" || /^(block|flow-root|flex|grid|table|list-item)/.test(getComputedStyle(el).display);
+}
 
-export function isInNonRenderedSubtree(node: Node): boolean {
-  for (let el = node.parentElement; el; el = el.parentElement) {
-    if (NON_RENDERED_TAGS.has(el.tagName)) return true;
+export function breaksBetween(a: Text, b: Text): boolean {
+  for (let el = a.parentElement; el && !el.contains(b); el = el.parentElement) if (breaksLine(el)) return true;
+  const walker = document.createTreeWalker(a.getRootNode(), SHOW_ELEMENT | SHOW_TEXT);
+  walker.currentNode = a;
+  for (let node = walker.nextNode(); node && node !== b; node = walker.nextNode()) {
+    if (node instanceof Element && breaksLine(node)) return true;
   }
   return false;
+}
+
+const NON_RENDERED = "script,style,template,noscript,head,title";
+
+export function isInNonRenderedSubtree(node: Node): boolean {
+  return !!node.parentElement?.closest(NON_RENDERED);
 }

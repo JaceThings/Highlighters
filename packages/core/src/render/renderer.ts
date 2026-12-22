@@ -8,12 +8,15 @@ import type {
   RendererTier,
 } from "../types.js";
 import { effectiveInk } from "./blend.js";
+import { cssSupports } from "./tier-select.js";
 
 const OVERLAY_FLAG = "data-highlighters-overlay";
 const LAYER_FLAG = "data-highlighters-layer";
-export const OWN_NODE_SELECTOR = `[${OVERLAY_FLAG}],[${LAYER_FLAG}]`;
+export const SHARED_DEFS_ID = "highlighters-shared-defs";
+export const OWN_NODE_SELECTOR = `[${OVERLAY_FLAG}],[${LAYER_FLAG}],#${SHARED_DEFS_ID}`;
 
 const appliedStyles = new WeakMap<HTMLElement, Record<string, string>>();
+const owners = new WeakMap<HTMLElement, number>();
 
 function changed(el: HTMLElement, prop: string, value: string): boolean {
   let cache = appliedStyles.get(el);
@@ -29,10 +32,13 @@ export function setStyleOnce(el: HTMLElement, prop: string, value: string): void
 
 export type VendorProperty = "clip-path";
 
+let needsPrefix: boolean | undefined;
+
 export function setVendorPrefixed(el: HTMLElement, prop: VendorProperty, value: string): void {
   if (!changed(el, prop, value)) return;
   el.style.setProperty(prop, value);
-  el.style.setProperty(`-webkit-${prop}`, value);
+  needsPrefix ??= !cssSupports("clip-path", 'path("M0 0")');
+  if (needsPrefix) el.style.setProperty(`-webkit-${prop}`, value);
 }
 
 export function fillParent(el: HTMLElement): void {
@@ -78,20 +84,30 @@ function styleOverlayLayer(el: HTMLElement, blend: BlendMode): void {
   s.userSelect = "none";
 }
 
-export function createOverlayContainer(host: HTMLElement): HTMLElement {
-  const existing = host.querySelector<HTMLElement>(`:scope > [${OVERLAY_FLAG}]`);
-  if (existing) return existing;
+export function createOverlayContainer(host: HTMLElement, owner = ""): HTMLElement {
+  const existing = host.querySelector<HTMLElement>(`:scope > [${OVERLAY_FLAG}="${owner}"]`);
+  if (existing) {
+    owners.set(existing, (owners.get(existing) ?? 0) + 1);
+    return existing;
+  }
 
   const container = host.ownerDocument.createElement("div");
-  container.setAttribute(OVERLAY_FLAG, "");
+  container.setAttribute(OVERLAY_FLAG, owner);
   styleOverlayLayer(container, "multiply");
   ensurePositioned(host);
   host.appendChild(container);
+  owners.set(container, 1);
   return container;
 }
 
 export function teardownContainer(container: HTMLElement): void {
-  if (!container.firstChild) container.remove();
+  const count = (owners.get(container) ?? 1) - 1;
+  owners.set(container, count);
+  if (count <= 0 && !container.firstChild) {
+    const doc = container.ownerDocument;
+    container.remove();
+    if (!doc.querySelector(`[${OVERLAY_FLAG}]`)) doc.getElementById(SHARED_DEFS_ID)?.remove();
+  }
 }
 
 export interface BlendTarget {
@@ -128,6 +144,14 @@ export class NodePool<T extends Node> {
     return this.nodes.get(key);
   }
 
+  get size(): number {
+    return this.nodes.size;
+  }
+
+  values(): IterableIterator<T> {
+    return this.nodes.values();
+  }
+
   set(key: number, node: T): void {
     this.nodes.set(key, node);
   }
@@ -154,7 +178,15 @@ export function createBandRenderer(
   beginRender: (context: RenderContext, inkColor: ColorValue | undefined) => PaintLine,
 ): Renderer {
   const wrappers = new NodePool<HTMLElement>();
+  let visible = true;
   let blendLayer: HTMLElement | null = null;
+  let parent: HTMLElement | null = null;
+
+  function clearWrappers(): void {
+    // A page full of live Ranges makes each single removal O(ranges), so a layer holding only our bands is emptied at once.
+    if (parent && parent.childElementCount === wrappers.size) parent.textContent = "";
+    wrappers.clear((el) => el.remove());
+  }
 
   function render(context: RenderContext): void {
     const { container, options } = context;
@@ -165,6 +197,7 @@ export function createBandRenderer(
     const plan = effectiveInk(options.blendMode, options.color, backdrop, doc, options.vivid);
     const { target, layer } = resolveBlendTarget(container.parentElement, container, blendLayer, plan.layer);
     blendLayer = layer;
+    parent = target;
     const paint = beginRender(context, plan.color === options.color ? undefined : plan.color);
 
     const keep = new Set<number>();
@@ -178,9 +211,11 @@ export function createBandRenderer(
       }
       if (wrapper.parentElement !== target) target.appendChild(wrapper);
       applyBoxPosition(wrapper, line.box);
+      setStyleOnce(wrapper, "visibility", visible ? "" : "hidden");
       paint(wrapper, line);
     }
-    wrappers.retain(keep, (el) => el.remove());
+    if (context.lines.length === 0) clearWrappers();
+    else wrappers.retain(keep, (el) => el.remove());
   }
 
   return {
@@ -191,8 +226,12 @@ export function createBandRenderer(
     mount: render,
     update: render,
     bandFor: (seed) => wrappers.get(seed) ?? null,
+    setVisible(next) {
+      visible = next;
+      for (const wrapper of wrappers.values()) setStyleOnce(wrapper, "visibility", next ? "" : "hidden");
+    },
     unmount() {
-      wrappers.clear((el) => el.remove());
+      clearWrappers();
       blendLayer?.remove();
       blendLayer = null;
     },

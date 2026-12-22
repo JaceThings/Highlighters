@@ -44,9 +44,13 @@ export function createReflowObserver(targets: Element[], callback: ReflowCallbac
   window.addEventListener("resize", schedule);
   const vv = window.visualViewport;
   vv?.addEventListener("resize", schedule);
-  document.fonts?.ready?.then(() => {
-    if (!disposed) schedule();
-  });
+  const fonts = document.fonts;
+  fonts?.addEventListener?.("loadingdone", schedule);
+  if (fonts?.status !== "loaded") {
+    document.fonts?.ready?.then(() => {
+      if (!disposed) schedule();
+    });
+  }
 
   return () => {
     if (disposed) return;
@@ -54,6 +58,7 @@ export function createReflowObserver(targets: Element[], callback: ReflowCallbac
     resizeObserver?.disconnect();
     window.removeEventListener("resize", schedule);
     vv?.removeEventListener("resize", schedule);
+    fonts?.removeEventListener?.("loadingdone", schedule);
     if (rafId !== undefined) cancelAnimationFrame(rafId);
     rafId = undefined;
   };
@@ -69,6 +74,28 @@ function isOwnMutation(record: MutationRecord): boolean {
   if (record.type !== "childList") return false;
   const nodes = [...record.addedNodes, ...record.removedNodes];
   return nodes.length > 0 && nodes.every(isOwnNode);
+}
+
+export function observeContent(roots: Iterable<Element>, callback: () => void): Disconnect {
+  if (!hasGlobal("MutationObserver")) return () => {};
+  const observed = [...roots];
+  if (observed.length === 0) return () => {};
+
+  let frame: number | undefined;
+  const observer = new MutationObserver((records) => {
+    if (records.every(isOwnMutation) || frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      callback();
+    });
+  });
+  for (const root of observed) observer.observe(root, { childList: true, characterData: true, subtree: true });
+
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+  };
 }
 
 export function createMutationWatcher(root: Element | Document, callback: MutationCallback): Disconnect {

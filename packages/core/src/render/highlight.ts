@@ -22,7 +22,7 @@ import { collectPageRanges, excludeMarkedSubtrees } from "../targeting/include-e
 import { rangesToLineRects } from "../targeting/line-rects.js";
 import { SelectionVelocityTracker } from "../targeting/velocity.js";
 import { findSelectionAnchor } from "../targeting/anchor.js";
-import { createMutationWatcher, createReflowObserver } from "../targeting/observers.js";
+import { createMutationWatcher, createReflowObserver, observeContent } from "../targeting/observers.js";
 import { createOverlayContainer, ensurePositioned, teardownContainer } from "./renderer.js";
 import { detectEnvironment, selectTier } from "./tier-select.js";
 import { createSvgRenderer } from "./tier-a-svg.js";
@@ -73,12 +73,36 @@ function reflowTargets(host: HTMLElement, ranges: Range[]): Element[] {
   return [...seen];
 }
 
+function blockOf(el: Element): Element {
+  let current = el;
+  while (current.parentElement) {
+    const display = getComputedStyle(current).display;
+    const parentDisplay = getComputedStyle(current.parentElement).display;
+    if (!/^(inline|contents|ruby)/.test(display) && !/flex|grid/.test(parentDisplay)) break;
+    current = current.parentElement;
+  }
+  return current;
+}
+
+function contentRoots(ranges: Range[]): Set<Element> {
+  const ends = new Set(ranges.flatMap((range) => [elementOf(range.startContainer), elementOf(range.endContainer)]));
+  const roots = new Set<Element>();
+  for (const el of ends) if (el) roots.add(blockOf(el));
+  return roots;
+}
+
 function hostFor(ranges: Range[]): HTMLElement | null {
   for (const range of ranges) {
     const el = elementOf(range.commonAncestorContainer);
     if (el) return el.ownerDocument.body ?? el.ownerDocument.documentElement;
   }
   return null;
+}
+
+function hostScale(container: HTMLElement, origin: DOMRect): number {
+  const scale = origin.width / container.offsetWidth;
+  const uniform = Math.abs(origin.height - container.offsetHeight * scale) <= Math.max(2, scale);
+  return Math.abs(origin.width - container.offsetWidth) > 1 && uniform ? scale : 1;
 }
 
 function measureLines(
@@ -98,9 +122,12 @@ function measureLines(
       ? { scope: anchorHost, columnBounds: { left: hostRect.left, right: hostRect.right } }
       : undefined,
   );
+  const scale = hostScale(container, origin);
   for (const rect of lineRects) {
-    rect.left -= origin.left;
-    rect.top -= origin.top;
+    rect.left = (rect.left - origin.left) / scale;
+    rect.top = (rect.top - origin.top) / scale;
+    rect.width /= scale;
+    rect.height /= scale;
   }
   return lineRects;
 }
@@ -120,8 +147,16 @@ function linesToGeometry(
 function isSelectionBackward(selection: Selection): boolean {
   const { anchorNode, focusNode } = selection;
   if (selection.isCollapsed || !anchorNode || !focusNode) return false;
-  if (anchorNode === focusNode) return selection.focusOffset < selection.anchorOffset;
-  return (anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  const range = (anchorNode.ownerDocument ?? document).createRange();
+  range.setStart(anchorNode, selection.anchorOffset);
+  range.collapse(true);
+  return range.comparePoint(focusNode, selection.focusOffset) < 0;
+}
+
+interface MarkSources {
+  collect?: () => Range[];
+  elements?: Element[];
+  cleanup?: Disconnect[];
 }
 
 function mountMark(
@@ -129,8 +164,7 @@ function mountMark(
   userOptions: HighlightOptions,
   resolved: ResolvedOptions,
   host: HTMLElement | null = hostFor(ranges),
-  rangeSource?: () => Range[],
-  cleanup: Disconnect[] = [],
+  { collect, elements = [], cleanup = [] }: MarkSources = {},
 ): MarkHandle {
   if (!host) return INERT_HANDLE;
 
@@ -138,49 +172,63 @@ function mountMark(
   const env = detectEnvironment();
   let activeRanges = ranges;
   let cached: { snap: SnapMode; lines: LineRect[] } | null = null;
-
-  const buildContext = (opts: ResolvedOptions): RenderContext => {
-    if (cached === null || cached.snap !== opts.snap) {
-      cached = { snap: opts.snap, lines: measureLines(snapRanges(activeRanges, opts.snap), container) };
-    }
-    return { container, options: opts, lines: linesToGeometry(cached.lines, opts), ranges: activeRanges };
+  const measured = (snap: SnapMode): LineRect[] => {
+    if (container.parentElement !== host) host.appendChild(container);
+    if (cached?.snap !== snap) cached = { snap, lines: measureLines(snapRanges(activeRanges, snap), container) };
+    return cached.lines;
   };
-
-  const initialContext = buildContext(resolved);
-  const renderer = RENDERERS[selectTier(resolved.renderer, env, initialContext.lines.length)]();
+  const tierFor = (opts: ResolvedOptions): RendererTier =>
+    selectTier(opts.renderer, env, opts.renderer === "auto" ? measured(opts.snap).length : 0);
+  let renderer = RENDERERS[tierFor(resolved)]();
+  const buildContext = (): RenderContext => ({
+    container,
+    options: resolved,
+    ranges: activeRanges,
+    lines: renderer.tier === "highlight-api" ? [] : linesToGeometry(measured(resolved.snap), resolved),
+  });
+  const initialContext = buildContext();
   renderer.mount(initialContext);
 
-  const anim = applyDrawOn(
-    container,
-    (seed) => renderer.bandFor(seed),
-    initialContext.lines,
-    resolved.animation,
-    env,
-  );
-
-  const reflow = createReflowObserver(reflowTargets(host, activeRanges), () => {
+  const anim = applyDrawOn(container, (seed) => renderer.bandFor(seed), initialContext.lines, resolved.animation, env);
+  const refresh = (): void => {
+    if (elements.length > 0) activeRanges = elements.flatMap((el) => toRanges(el));
     cached = null;
-    const ctx = buildContext(resolved);
+    const ctx = buildContext();
     renderer.update(ctx);
     anim.retarget(ctx.lines);
-  });
+  };
+  const watch = (): Disconnect => {
+    if (renderer.tier === "highlight-api") return observeContent(new Set(elements), refresh);
+    const stopContent = collect ? () => {} : observeContent(contentRoots(activeRanges), refresh);
+    const stopReflow = createReflowObserver(reflowTargets(host, activeRanges), refresh);
+    return () => { stopContent(); stopReflow(); };
+  };
+  let stopWatching = watch();
 
   return createMarkHandle({
     options: resolved,
     userOptions,
-    renderer,
+    get renderer() { return renderer; },
     container,
-    reflow,
+    reflow: () => stopWatching(),
     cleanup: [anim, ...cleanup],
     replay: anim.replay,
     retarget: anim.retarget,
     rebuild: (opts) => {
+      const switched = opts.renderer !== resolved.renderer;
       Object.assign(resolved, opts);
-      if (rangeSource) {
-        activeRanges = rangeSource();
+      if (collect) activeRanges = collect();
+      if (collect || switched) {
         cached = null;
+        const nextTier = tierFor(resolved);
+        if (nextTier !== renderer.tier) {
+          renderer.unmount();
+          renderer = RENDERERS[nextTier]();
+          stopWatching();
+          stopWatching = watch();
+        }
       }
-      return buildContext(resolved);
+      return buildContext();
     },
   });
 }
@@ -194,10 +242,13 @@ export function highlight(
 
   const userOptions: HighlightOptions = { snap: defaultSnap(target), ...options };
   const resolved = resolveOptions(userOptions);
-  const ranges = toRanges(target);
+  const ranges = toRanges(target).map((range) => (range === target ? range.cloneRange() : range));
   if (ranges.length === 0) return INERT_HANDLE;
+  const elements = typeof target === "string" || target instanceof Element
+    ? ranges.map((range) => elementOf(range.startContainer)).filter((el): el is Element => !!el)
+    : [];
 
-  return mountMark(ranges, userOptions, resolved, host ?? undefined);
+  return mountMark(ranges, userOptions, resolved, host ?? undefined, { elements });
 }
 
 export function highlightAll(options?: HighlightOptions): MarkHandle {
@@ -209,13 +260,13 @@ export function highlightAll(options?: HighlightOptions): MarkHandle {
 
   const collect = (): Range[] => {
     const ranges = collectPageRanges({ root });
-    for (const el of root.querySelectorAll("[data-highlight]")) ranges.push(...toRanges(el));
+    for (const el of root.querySelectorAll("[data-highlight]")) ranges.push(...excludeMarkedSubtrees(toRanges(el)));
     return ranges;
   };
 
   let handle: MarkHandle;
   const watcher = createMutationWatcher(root, () => handle.update({}));
-  handle = mountMark(collect(), userOptions, resolved, root, collect, [watcher]);
+  handle = mountMark(collect(), userOptions, resolved, root, { collect, cleanup: [watcher] });
   return handle;
 }
 
@@ -234,18 +285,20 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   let currentHost: HTMLElement | null = null;
   let container: HTMLElement | null = null;
   let reflowDisconnect: Disconnect = () => {};
+  let contentDisconnect: Disconnect = () => {};
   let renderer: Renderer | null = null;
   let currentRanges: Range[] = [];
   let rafId = 0;
   let clearTimer: ReturnType<typeof setTimeout> | null = null;
+  let showing = true;
 
   const ensureAnchor = (anchor: HTMLElement): boolean => {
-    if (anchor === currentHost && container) return false;
+    if (container?.parentElement === anchor) return false;
     if (container) {
       ensurePositioned(anchor);
       anchor.appendChild(container);
     } else {
-      container = createOverlayContainer(anchor);
+      container = createOverlayContainer(anchor, "selection");
     }
     currentHost = anchor;
     return true;
@@ -271,11 +324,12 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
 
   const rebuild = (ranges: Range[], flowReversed: boolean, origin?: DOMRect): RenderContext => {
     const snapped = snapRanges(ranges, resolved.snap);
+    const scale = hostScale(container!, origin ?? container!.getBoundingClientRect());
     const profileFor =
       tracker && resolved.speed.enabled && dragging
         ? (local: LineRect): LineSpeedProfile | undefined =>
             tracker.profileForLine(
-              { top: local.top, height: local.height, left: local.left, width: local.width },
+              { top: local.top * scale, height: local.height * scale, left: local.left * scale, width: local.width * scale },
               resolved.speed,
             )
         : undefined;
@@ -318,6 +372,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       for (let i = 0; i < selection.rangeCount; i++) ranges.push(selection.getRangeAt(i).cloneRange());
     }
     const painted = excludeMarkedSubtrees(ranges);
+    if (painted.length === 0) contentDisconnect();
     const cleared = painted.length === 0 && currentRanges.length > 0;
     currentRanges = painted;
 
@@ -335,6 +390,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       }, CLEAR_FADE_MS);
       return;
     }
+    if (painted.length === 0 && clearTimer !== null) return;
     if (clearTimer !== null) {
       clearTimeout(clearTimer);
       clearTimer = null;
@@ -349,6 +405,10 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
           if (currentRanges.length > 0) renderNow();
         });
       }
+      contentDisconnect();
+      contentDisconnect = observeContent(contentRoots(painted), () => {
+        if (currentRanges.length > 0) renderNow();
+      });
     }
     if (!container) return;
 
@@ -358,6 +418,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
     } else {
       renderer = RENDERERS[selectTier(resolved.renderer, env, context.lines.length)]();
       renderer.mount(context);
+      if (!showing) renderer.setVisible?.(false);
     }
   };
 
@@ -377,7 +438,6 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   document.addEventListener("selectionchange", onSelectionChange);
   renderSelection();
 
-  let showing = true;
   let removed = false;
   const handle: MarkHandle = {
     get tier() {
@@ -386,20 +446,25 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
     show(): void {
       if (removed) return;
       showing = true;
-      if (container) container.style.visibility = "";
+      renderer?.setVisible?.(true);
     },
     hide(): void {
       if (removed) return;
       showing = false;
-      if (container) container.style.visibility = "hidden";
+      renderer?.setVisible?.(false);
     },
     isShowing(): boolean {
       return showing && !removed && currentRanges.length > 0;
     },
     update(opts: Partial<HighlightOptions>): void {
       if (removed) return;
+      const previousRenderer = resolved.renderer;
       userOptions = mergeOptions(userOptions, opts);
       resolved = resolveOptions(userOptions);
+      if (previousRenderer !== resolved.renderer) {
+        renderer?.unmount();
+        renderer = null;
+      }
       renderNow();
     },
     remove(): void {
@@ -409,6 +474,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       if (rafId) cancelAnimationFrame(rafId);
       if (clearTimer !== null) clearTimeout(clearTimer);
       reflowDisconnect();
+      contentDisconnect();
       document.removeEventListener("selectionchange", onSelectionChange);
       if (tracker) {
         document.removeEventListener("pointerdown", onPointerDown, true);

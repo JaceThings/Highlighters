@@ -1,6 +1,7 @@
 import type { Renderer, RenderContext } from "../types.js";
 import { hasGlobal } from "../internal/dom.js";
 import { detectHighlightApi } from "./tier-select.js";
+import { snapRangeToBounds } from "../geometry/snap.js";
 
 const STYLE_ID = "highlighters-highlight-api-styles";
 
@@ -20,19 +21,23 @@ export function createHighlightApiRenderer(): Renderer {
   const name = `highlighters-${++highlightSeq}`;
   const ownRule = new RegExp(`\\s*::highlight\\(${name}\\)\\s*\\{[^}]*\\}`, "g");
   let highlight: Highlight | null = null;
+  let visible = true;
   let styleEl: HTMLStyleElement | null = null;
 
   function writeRule(rule: string): void {
     if (!styleEl) return;
     const base = (styleEl.textContent ?? "").replace(ownRule, "").trim();
-    styleEl.textContent = base ? `${base}\n${rule}` : rule;
+    const next = base ? `${base}\n${rule}` : rule;
+    if (styleEl.textContent !== next) styleEl.textContent = next;
   }
 
   function render({ container, options, ranges }: RenderContext): void {
     if (detectHighlightApi()) {
-      if (!highlight) CSS.highlights.set(name, (highlight = new Highlight()));
-      else highlight.clear();
-      for (const range of ranges) highlight.add(range);
+      if (!highlight) {
+        highlight = new Highlight();
+        if (visible) CSS.highlights.set(name, highlight);
+      } else highlight.clear();
+      for (const range of ranges) highlight.add(snapRangeToBounds(range, options.snap));
     }
 
     const raw = String(options.color);
@@ -49,6 +54,12 @@ export function createHighlightApiRenderer(): Renderer {
     mount: render,
     update: render,
     bandFor: () => null,
+    setVisible(next) {
+      visible = next;
+      if (!highlight) return;
+      if (next) CSS.highlights.set(name, highlight);
+      else CSS.highlights.delete(name);
+    },
     unmount(): void {
       if (detectHighlightApi()) CSS.highlights.delete(name);
       highlight = null;

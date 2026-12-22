@@ -17,35 +17,39 @@ export interface MarkHandleInit {
   reflow: Disconnect;
   cleanup?: Disconnect[];
   replay?: () => void;
-  retarget?: (lines: RenderContext["lines"]) => void;
+  retarget?: (lines: RenderContext["lines"], animation: ResolvedOptions["animation"]) => void;
   userOptions?: HighlightOptions;
   rebuild: (options: ResolvedOptions) => RenderContext;
 }
 
 export function createMarkHandle(init: MarkHandleInit): MarkHandle {
-  const { renderer, container, reflow, rebuild, replay, retarget } = init;
+  const { container, reflow, rebuild, replay, retarget } = init;
   const cleanups = init.cleanup ? [...init.cleanup] : [];
   let userOptions: HighlightOptions = { ...init.userOptions };
   let resolved = init.options;
   let showing = true;
   let removed = false;
+  const setVisible = (visible: boolean): void => {
+    if (init.renderer.setVisible) init.renderer.setVisible(visible);
+    else container.style.visibility = visible ? "" : "hidden";
+  };
 
   return {
     get tier(): RendererTier {
-      return renderer.tier;
+      return init.renderer.tier;
     },
 
     show(): void {
       if (removed) return;
       showing = true;
-      container.style.visibility = "";
+      setVisible(true);
       replay?.();
     },
 
     hide(): void {
       if (removed) return;
       showing = false;
-      container.style.visibility = "hidden";
+      setVisible(false);
     },
 
     isShowing(): boolean {
@@ -57,9 +61,9 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
       userOptions = mergeOptions(userOptions, opts);
       resolved = resolveOptions(userOptions);
       const ctx = rebuild(resolved);
-      renderer.update(ctx);
-      retarget?.(ctx.lines);
-      container.style.visibility = showing ? "" : "hidden";
+      init.renderer.update(ctx);
+      if (!showing) setVisible(false);
+      retarget?.(ctx.lines, resolved.animation);
     },
 
     remove(): void {
@@ -74,7 +78,7 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
         }
       }
       cleanups.length = 0;
-      renderer.unmount();
+      init.renderer.unmount();
       teardownContainer(container);
     },
   };

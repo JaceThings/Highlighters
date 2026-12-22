@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toRanges } from "../src/targeting/normalize.js";
+import { findSelectionAnchor } from "../src/targeting/anchor.js";
 import { findTextRanges } from "../src/targeting/text-search.js";
 import {
   collectPageRanges,
@@ -16,6 +17,7 @@ import {
   createMutationWatcher,
   createReflowObserver,
 } from "../src/targeting/observers.js";
+import { highlightAll } from "../src/render/highlight.js";
 
 function setBody(html: string): HTMLElement {
   document.body.innerHTML = html;
@@ -52,6 +54,19 @@ afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("selection anchor fallback", () => {
+  it("uses the selected article or the enclosing page region", () => {
+    setBody(`<article id="first"><p>one</p></article><article id="second"><p id="selected">two</p></article>`);
+    const selected = document.querySelector("#selected")!;
+    expect(findSelectionAnchor(selected)).toBe(document.querySelector("#second"));
+    expect(findSelectionAnchor(document.body.querySelector("#first")!.parentElement!)).toBe(document.body);
+    setBody(`<article id="only"><p>one</p></article>`);
+    expect(findSelectionAnchor(document.body)).toBe(document.querySelector("#only"));
+    setBody(`<main><article>one</article><article>two</article></main>`);
+    expect(findSelectionAnchor(document.body)).toBe(document.querySelector("main"));
+  });
 });
 
 describe("toRanges - V1 normalization per input type", () => {
@@ -283,6 +298,29 @@ describe("excludeMarkedSubtrees - carves data-highlight-exclude from selection r
 });
 
 describe("findTextRanges - matches across inline boundaries (R6c)", () => {
+  it("does not join adjacent block text but treats the separator as whitespace", () => {
+    const body = setBody(`<ul><li style="display:list-item">one</li><li style="display:list-item">two</li></ul>`);
+    expect(findTextRanges(body, "onetwo")).toHaveLength(0);
+    expect(findTextRanges(body, /\btwo\b/)).toHaveLength(1);
+    expect(findTextRanges(body, /one\s+two/)).toHaveLength(1);
+    expect(() => findTextRanges(body, /\n/)).not.toThrow();
+    expect(findTextRanges(body, /\n/)).toHaveLength(0);
+  });
+
+  it("rejects block-crossing string matches without swallowing the next paragraph match", () => {
+    const body = setBody(`<p style="display:block">ab</p><p style="display:block">abab</p>`);
+    const ranges = findTextRanges(body, "aba");
+    expect(ranges).toHaveLength(1);
+    expect(rangeText(ranges[0])).toBe("aba");
+    expect(ranges[0].startContainer).toBe(body.querySelectorAll("p")[1].firstChild);
+    expect(findTextRanges(setBody(`<p style="display:block">one</p><p style="display:block">two</p>`), "\n")).toHaveLength(0);
+  });
+
+  it("keeps matches across inline text and br boundaries", () => {
+    expect(findTextRanges(setBody(`<p>one<br>two</p>`), /\btwo\b/)).toHaveLength(1);
+    expect(findTextRanges(setBody(`<p>foo<em>bar</em>baz</p>`), "foobarbaz")).toHaveLength(1);
+  });
+
   it("finds a string match spanning two inline elements", () => {
     const body = setBody(`<p>foo<em>bar</em>baz</p>`);
     const ranges = findTextRanges(body, "obarb");
@@ -630,5 +668,89 @@ describe("createMutationWatcher - debounced and leak-free (R8)", () => {
     const dispose = createMutationWatcher(root, vi.fn());
     dispose();
     expect(() => dispose()).not.toThrow();
+  });
+});
+
+describe("highlightAll include and exclude", () => {
+  it("does not measure text inside excluded subtrees", () => {
+    document.body.innerHTML = `<div data-highlight>keep <span data-highlight-exclude>secret</span></div><div data-highlight-exclude><span data-highlight>also secret</span></div>`;
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    const handle = highlightAll({ renderer: "css", animation: { draw: false } });
+    expect(measured.some((text) => text.includes("secret"))).toBe(false);
+    expect(measured).toContain("keep ");
+    handle.remove();
+  });
+});
+
+describe("line rect collection", () => {
+  it("measures a single nested text run instead of its wrapper box", () => {
+    const body = setBody(`<blockquote><p>wrapped text</p></blockquote>`);
+    const range = document.createRange();
+    range.selectNodeContents(body.querySelector("blockquote")!);
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      return domRectList([this.commonAncestorContainer instanceof Text ? rect(12, 20, 80, 18) : rect(0, 0, 600, 120)]);
+    });
+    expect(rangesToLineRects([range])).toMatchObject([{ left: 12, top: 20, width: 80, height: 18 }]);
+  });
+
+  it("keeps a tall heading line rather than rejecting it as a bbox artifact", () => {
+    const body = setBody(`<p>small</p><h1>heading</h1><p>small</p>`);
+    const range = document.createRange();
+    range.selectNodeContents(body);
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([rect(0, 0, 30, 10), rect(0, 20, 80, 50), rect(0, 80, 30, 10)]));
+    expect(rangesToLineRects([range])).toHaveLength(3);
+  });
+
+  it("omits hidden text, but retains display:contents text", () => {
+    const body = setBody(`<p style="visibility:hidden">hidden</p><p><span style="display:contents">contents</span></p><p id="check">check</p>`);
+    const hidden = document.createRange();
+    hidden.selectNodeContents(body.querySelector("p")!);
+    const check = body.querySelector("#check")!;
+    check.checkVisibility = () => false;
+    const checkRange = document.createRange();
+    checkRange.selectNodeContents(check);
+    const contentsRange = document.createRange();
+    contentsRange.selectNodeContents(body.querySelector("[style*='contents']")!);
+    vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([rect(0, 0, 30, 10)]));
+    expect(rangesToLineRects([hidden])).toEqual([]);
+    expect(rangesToLineRects([checkRange])).toEqual([]);
+    expect(rangesToLineRects([contentsRange])).toHaveLength(1);
+  });
+
+  it("measures only visible text when the range has hidden text", () => {
+    const body = setBody(`<p>seen <span style="visibility:hidden">hidden</span></p>`);
+    const range = document.createRange();
+    range.selectNodeContents(body.querySelector("p")!);
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    rangesToLineRects([range]);
+    expect(measured).toEqual(["seen "]);
+  });
+
+  it("does not match SVG title text", () => {
+    const body = setBody(`<svg><title>Close</title></svg><p>Close</p>`);
+    expect(findTextRanges(body, "Close")).toHaveLength(1);
+  });
+
+  it("only walks text intersecting the range within its scope", () => {
+    const body = setBody(`<article><p>one</p><p>two</p><p>three</p><p>four</p><p>five</p></article>`);
+    const article = body.querySelector("article")!;
+    const range = document.createRange();
+    range.setStart(article.children[1].firstChild!, 0);
+    range.setEnd(article.children[3].firstChild!, article.children[3].textContent!.length);
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    rangesToLineRects([range], undefined, 0, { scope: article });
+    expect(measured).toEqual(["two", "three", "four"]);
   });
 });

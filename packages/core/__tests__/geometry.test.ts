@@ -415,6 +415,15 @@ describe("buildClipPath", () => {
     expect(a70).toBeGreaterThan(a35);
   });
 
+  it("clamps a negative fine-tip radius to zero", () => {
+    const path = buildClipPath({
+      box: { x: 0, y: 0, width: 200, height: 24 },
+      tip: { type: "fine", width: 4, thickness: 2, angle: 0, overshoot: 0, overshootJitter: 0, angleJitter: 0 },
+      topEdge: [], bottomEdge: [], cap: "round", radius: -3,
+    });
+    expect(path).toContain("M 0.0 0");
+  });
+
   it("is deterministic - identical inputs give a byte-identical string", () => {
     const args = {
       box: { x: 0, y: 0, width: 247, height: 22 },
@@ -819,6 +828,25 @@ describe("buildMarkGeometry", () => {
 });
 
 describe("snapRangeToBounds", () => {
+  it("does not expand a word across block-separated text nodes", () => {
+    document.body.innerHTML = `<p>one</p><p>two three</p>`;
+    const nodes = [...document.querySelectorAll("p")].map((p) => p.firstChild as Text);
+    const make = (start: number, end: number) => {
+      const r = document.createRange(); r.setStart(nodes[0], start); r.setEnd(nodes[1], end); return r;
+    };
+    expect(snapRangeToBounds(make(3, 3), "word").toString()).toBe("two");
+    expect(snapRangeToBounds(make(0, 0), "word").toString()).toBe("one");
+  });
+
+  it("expands code-point letters and joins words across inline elements", () => {
+    expect(snapRangeToBounds(rangeOver("𠮷野家 rest", 2, 3), "word").toString()).toBe("𠮷野家");
+    document.body.innerHTML = `<p>al<b>pha</b></p>`;
+    const a = document.querySelector("p")!.firstChild as Text;
+    const b = document.querySelector("b")!.firstChild as Text;
+    const r = document.createRange(); r.setStart(a, 2); r.setEnd(b, 2);
+    expect(snapRangeToBounds(r, "word").toString()).toBe("alpha");
+  });
+
   function rangeOver(text: string, start: number, end: number): Range {
     const node = document.createTextNode(text);
     document.body.appendChild(node);
@@ -859,5 +887,18 @@ describe("snapRangeToBounds", () => {
     const r = rangeOver("  word  ", 0, 8);
     const snapped = snapRangeToBounds(r, "line");
     expect(snapped.toString()).toBe("word");
+  });
+
+  it("does not consume the previous word when the selection starts on punctuation", () => {
+    expect(snapRangeToBounds(rangeOver("foo, bar", 3, 8), "word").toString()).toBe(", bar");
+  });
+
+  it("does not consume the following word when the selection ends on punctuation", () => {
+    expect(snapRangeToBounds(rangeOver("(foo", 0, 1), "word").toString()).toBe("(");
+  });
+
+  it("keeps combining marks within words", () => {
+    expect(snapRangeToBounds(rangeOver("हिन्दी भाषा", 0, 1), "word").toString()).toBe("हिन्दी");
+    expect(snapRangeToBounds(rangeOver("cafe\u0301s", 0, 1), "word").toString()).toBe("cafe\u0301s");
   });
 });

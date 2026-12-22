@@ -1,7 +1,5 @@
 import type { PageTarget } from "../types.js";
 import {
-  FILTER_ACCEPT,
-  FILTER_REJECT,
   SHOW_TEXT,
   hasDomWithRange,
   isInNonRenderedSubtree,
@@ -66,18 +64,13 @@ export function collectPageRanges(target: PageTarget): Range[] {
   const include = target.include ?? [];
   const exclude = target.exclude ?? [];
 
-  const walker = document.createTreeWalker(root, SHOW_TEXT, {
-    acceptNode(node) {
-      const text = node as Text;
-      if (text.data.trim().length === 0 || isInNonRenderedSubtree(text)) return FILTER_REJECT;
-      if (isExcluded(text, exclude)) return FILTER_REJECT;
-      if (include.length > 0 && !matchesAny(text.parentElement!, include)) return FILTER_REJECT;
-      return FILTER_ACCEPT;
-    },
-  });
+  const walker = document.createTreeWalker(root, SHOW_TEXT);
 
   const ranges: Range[] = [];
   for (let node = nextTextNode(walker); node; node = nextTextNode(walker)) {
+    if (node.data.trim().length === 0 || isInNonRenderedSubtree(node)) continue;
+    if (isExcluded(node, exclude)) continue;
+    if (include.length > 0 && !matchesAny(node.parentElement!, include)) continue;
     const data = node.data;
     const start = data.length - data.trimStart().length;
     const end = data.trimEnd().length;

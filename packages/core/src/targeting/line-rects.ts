@@ -1,39 +1,53 @@
 import type { Anchor, LineRect } from "../types.js";
 import {
-  FILTER_ACCEPT,
-  FILTER_REJECT,
   SHOW_TEXT,
   hasDomWithRange,
   isInNonRenderedSubtree,
+  isTextNode,
   nextTextNode,
 } from "../internal/dom.js";
 
 function isHiddenText(node: Node): boolean {
   const parent = node.parentElement;
-  return !!parent && getComputedStyle(parent).visibility === "hidden";
+  if (!parent) return false;
+  const style = getComputedStyle(parent);
+  return (
+    style.visibility === "hidden" ||
+    style.visibility === "collapse" ||
+    (style.display !== "contents" && parent.checkVisibility?.() === false)
+  );
 }
 
 function collectRangeRects(range: Range, scope?: Element): DOMRect[] {
-  const common = scope ?? range.commonAncestorContainer;
-  if (!scope && common.nodeType === 3) return Array.from(range.getClientRects());
+  const common = range.commonAncestorContainer;
+  if (isTextNode(common)) return isHiddenText(common) ? [] : Array.from(range.getClientRects());
 
-  const walker = document.createTreeWalker(common, SHOW_TEXT, {
-    acceptNode: (node) =>
-      !isInNonRenderedSubtree(node) && !isHiddenText(node) && range.intersectsNode(node)
-        ? FILTER_ACCEPT
-        : FILTER_REJECT,
-  });
+  const root = scope && common.contains(scope) ? scope : common;
+  const walker = document.createTreeWalker(root, SHOW_TEXT);
+  const first = range.startContainer.childNodes[range.startOffset] ?? range.startContainer;
+  if (root.contains(first)) walker.currentNode = first;
 
   const texts: Text[] = [];
-  for (let n = nextTextNode(walker); n; n = nextTextNode(walker)) texts.push(n);
-  if (texts.length <= 1) return Array.from(range.getClientRects());
+  let hidden = false;
+  const initial = walker.currentNode;
+  for (let node = isTextNode(initial) ? initial : nextTextNode(walker); node; node = nextTextNode(walker)) {
+    if (!range.intersectsNode(node)) {
+      if (range.comparePoint(node, 0) > 0) break;
+      continue;
+    }
+    if (isInNonRenderedSubtree(node)) continue;
+    if (isHiddenText(node)) hidden = true;
+    else texts.push(node);
+  }
+  if (texts.length === 0) return hidden ? [] : dropOversized(Array.from(range.getClientRects()));
+  if (common.childNodes.length === 1 && texts[0].parentNode === common) return Array.from(range.getClientRects());
 
+  const sub = document.createRange();
   const out: DOMRect[] = [];
   for (const text of texts) {
     const start = text === range.startContainer ? range.startOffset : 0;
     const end = text === range.endContainer ? range.endOffset : text.length;
     if (end <= start) continue;
-    const sub = document.createRange();
     sub.setStart(text, start);
     sub.setEnd(text, end);
     out.push(...sub.getClientRects());
@@ -59,18 +73,21 @@ function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
+function dropOversized(rects: DOMRect[]): DOMRect[] {
+  const med = median(rects.map((r) => r.height));
+  const maxH = med * BBOX_REJECT_RATIO;
+  return rects.filter((r) => med <= 0 || r.height <= maxH);
+}
+
 function mergeRectsToBoxes(rects: DOMRect[]): LineBox[] {
   if (rects.length === 0) return [];
 
   const med = median(rects.map((r) => r.height));
   const tol = med * MERGE_TOLERANCE;
-  const maxH = med * BBOX_REJECT_RATIO;
   const maxGap = med * MERGE_MAX_GAP_RATIO;
 
   const lines: LineBox[] = [];
   for (const r of rects) {
-    if (med > 0 && r.height > maxH) continue;
-
     const cy = (r.top + r.bottom) / 2;
     let merged = false;
     for (const line of lines) {
@@ -90,7 +107,7 @@ function mergeRectsToBoxes(rects: DOMRect[]): LineBox[] {
 }
 
 export function mergeRectsByLine(rects: DOMRect[]): DOMRect[] {
-  return mergeRectsToBoxes(rects).map(
+  return mergeRectsToBoxes(dropOversized(rects)).map(
     (b) => new DOMRect(b.left, b.top, b.right - b.left, b.bottom - b.top),
   );
 }

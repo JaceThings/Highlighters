@@ -1,9 +1,8 @@
 import {
-  FILTER_ACCEPT,
-  FILTER_REJECT,
   SHOW_TEXT,
   hasDomWithRange,
   isInNonRenderedSubtree,
+  breaksBetween,
   nextTextNode,
 } from "../internal/dom.js";
 
@@ -13,15 +12,20 @@ interface CollectedText {
   starts: number[];
 }
 
-function collectText(root: Node): CollectedText {
+function isSeparated(a: Text, b: Text): boolean {
+  return /\S$/.test(a.data) && /^\S/.test(b.data) && breaksBetween(a, b);
+}
+
+function collectText(root: Node, separate: boolean): CollectedText {
   const nodes: Text[] = [];
   const starts: number[] = [];
   let text = "";
 
-  const walker = document.createTreeWalker(root, SHOW_TEXT, {
-    acceptNode: (n) => (isInNonRenderedSubtree(n) ? FILTER_REJECT : FILTER_ACCEPT),
-  });
+  const walker = document.createTreeWalker(root, SHOW_TEXT);
   for (let node = nextTextNode(walker); node; node = nextTextNode(walker)) {
+    if (isInNonRenderedSubtree(node) || node.data.length === 0) continue;
+    const previous = nodes[nodes.length - 1];
+    if (separate && previous && isSeparated(previous, node)) text += "\n";
     nodes.push(node);
     starts.push(text.length);
     text += node.data;
@@ -40,19 +44,25 @@ function nodeAt(starts: number[], index: number): number {
   return lo;
 }
 
+function crossesBlock({ nodes, starts }: CollectedText, start: number, end: number): boolean {
+  const last = nodeAt(starts, end - 1);
+  for (let i = nodeAt(starts, start); i < last; i++) if (isSeparated(nodes[i], nodes[i + 1])) return true;
+  return false;
+}
+
 function rangeForSpan({ nodes, starts }: CollectedText, start: number, end: number): Range {
   const range = document.createRange();
   const s = nodeAt(starts, start);
   const e = nodeAt(starts, end - 1);
   range.setStart(nodes[s], start - starts[s]);
-  range.setEnd(nodes[e], end - starts[e]);
+  range.setEnd(nodes[e], Math.min(end - starts[e], nodes[e].length));
   return range;
 }
 
 export function findTextRanges(root: Element | Document, query: string | RegExp): Range[] {
   if (!hasDomWithRange() || !root) return [];
 
-  const collected = collectText(root);
+  const collected = collectText(root, query instanceof RegExp);
   const { text } = collected;
   if (text.length === 0) return [];
 
@@ -60,8 +70,12 @@ export function findTextRanges(root: Element | Document, query: string | RegExp)
 
   if (!(query instanceof RegExp)) {
     if (query.length === 0) return [];
-    for (let index = text.indexOf(query); index !== -1; index = text.indexOf(query, index + query.length)) {
-      ranges.push(rangeForSpan(collected, index, index + query.length));
+    let index = text.indexOf(query);
+    while (index !== -1) {
+      const end = index + query.length;
+      const crosses = crossesBlock(collected, index, end);
+      if (!crosses) ranges.push(rangeForSpan(collected, index, end));
+      index = text.indexOf(query, crosses ? index + 1 : end);
     }
     return ranges;
   }
@@ -76,7 +90,8 @@ export function findTextRanges(root: Element | Document, query: string | RegExp)
       re.lastIndex += 1;
       continue;
     }
-    ranges.push(rangeForSpan(collected, match.index, match.index + len));
+    const range = rangeForSpan(collected, match.index, match.index + len);
+    if (!range.collapsed) ranges.push(range);
   }
   return ranges;
 }

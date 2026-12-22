@@ -185,6 +185,12 @@ describe("resolveOptions", () => {
     expect(r.edge.roughness).toBe(0);
   });
 
+  it("accepts an empty glow colour and clamps animation thresholds", () => {
+    expect(resolveOptions({ color: "", glow: { color: "" } }).glow.color).toBe(DEFAULT_OPTIONS.color);
+    expect(resolveOptions({ animation: { threshold: 1.5 } }).animation.threshold).toBe(1);
+    expect(resolveOptions({ animation: { threshold: -0.5 } }).animation.threshold).toBe(0);
+  });
+
   it("honors an explicit seed", () => {
     expect(resolveOptions({ seed: 42 }).seed).toBe(42);
     expect(resolveOptions().seed).toBeNull();

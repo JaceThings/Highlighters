@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { MarkHandle, Target } from "@highlighters/core";
+import { mergeOptions, resolveOptions, type HighlightOptions, type MarkHandle, type Target } from "@highlighters/core";
 import {
   HighlightRuntimeProvider,
   useHighlight,
@@ -116,6 +116,65 @@ describe("useHighlight", () => {
     expect(highlightSpy).toHaveBeenCalledTimes(1);
     const [target] = highlightSpy.mock.calls[0];
     expect(tagNameOf(target)).toBe("P");
+  });
+
+  it("follows a ref when its target element is replaced", () => {
+    function Probe({ k }: { k: string }): React.ReactElement {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useHighlight(ref, {});
+      return <p key={k} ref={ref}>text</p>;
+    }
+    render(<Probe k="a" />);
+    const first = highlightSpy.mock.calls[0][0];
+    render(<Probe k="b" />);
+    expect(highlightSpy).toHaveBeenCalledTimes(2);
+    expect(handleSpies.remove).toHaveBeenCalledTimes(1);
+    expect(highlightSpy.mock.calls[1][0]).not.toBe(first);
+  });
+
+  it("removes the mark when a ref target is unmounted", () => {
+    function Probe({ show }: { show: boolean }): React.ReactElement {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useHighlight(ref, {});
+      return show ? <p ref={ref}>text</p> : <span>placeholder</span>;
+    }
+    render(<Probe show />);
+    render(<Probe show={false} />);
+    expect(handleSpies.remove).toHaveBeenCalledTimes(1);
+    expect(highlightSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears options removed between renders", () => {
+    const firstOptions: HighlightOptions = { opacity: 0.9, tip: { angle: 10 }, markType: "underline" };
+    function Probe({ options }: { options: HighlightOptions }): React.ReactElement {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useHighlight(ref, options);
+      return <p ref={ref}>text</p>;
+    }
+    render(<Probe options={firstOptions} />);
+    render(<Probe options={{}} />);
+    expect(handleSpies.update).toHaveBeenCalledTimes(1);
+    expect(resolveOptions(mergeOptions(firstOptions, handleSpies.update.mock.calls[0][0] as HighlightOptions))).toEqual(resolveOptions({}));
+  });
+
+  it("does not update on first mount", () => {
+    function Probe(): React.ReactElement {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useHighlight(ref, {});
+      return <p ref={ref}>text</p>;
+    }
+    render(<Probe />);
+    expect(handleSpies.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps one mark mounted in StrictMode", () => {
+    function Probe(): React.ReactElement {
+      const ref = useRef<HTMLParagraphElement>(null);
+      useHighlight(ref, {});
+      return <p ref={ref}>text</p>;
+    }
+    act(() => root.render(<StrictMode><HighlightRuntimeProvider value={testRuntime}><Probe /></HighlightRuntimeProvider></StrictMode>));
+    expect(highlightSpy.mock.calls.length - handleSpies.remove.mock.calls.length).toBe(1);
   });
 });
 
