@@ -8,6 +8,7 @@ import type {
   RendererTier,
 } from "../types.js";
 import { effectiveInk } from "./blend.js";
+import { cssSupports } from "./tier-select.js";
 
 const OVERLAY_FLAG = "data-highlighters-overlay";
 const LAYER_FLAG = "data-highlighters-layer";
