@@ -73,6 +73,28 @@ function isOwnMutation(record: MutationRecord): boolean {
   return nodes.length > 0 && nodes.every(isOwnNode);
 }
 
+export function observeContent(roots: Iterable<Element>, callback: () => void): Disconnect {
+  if (!hasGlobal("MutationObserver")) return () => {};
+  const observed = [...roots];
+  if (observed.length === 0) return () => {};
+
+  let frame: number | undefined;
+  const observer = new MutationObserver((records) => {
+    if (records.every(isOwnMutation) || frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      callback();
+    });
+  });
+  for (const root of observed) observer.observe(root, { childList: true, characterData: true, subtree: true });
+
+  return () => {
+    observer.disconnect();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+  };
+}
+
 export function createMutationWatcher(root: Element | Document, callback: MutationCallback): Disconnect {
   if (!hasGlobal("MutationObserver")) return () => {};
 

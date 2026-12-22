@@ -15,7 +15,7 @@ import { createCssRenderer, poolGradientToCss } from "../src/render/tier-b-css.j
 import { createSvgRenderer } from "../src/render/tier-a-svg.js";
 import { createHighlightApiRenderer } from "../src/render/tier-c-highlight-api.js";
 import { createMarkHandle } from "../src/render/mark-handle.js";
-import { createMutationWatcher, createReflowObserver } from "../src/targeting/observers.js";
+import { createMutationWatcher, createReflowObserver, observeContent } from "../src/targeting/observers.js";
 import { highlight, highlightAll, highlightSelection, group } from "../src/render/highlight.js";
 import { resolveOptions } from "../src/config/merge.js";
 import type {
@@ -968,6 +968,24 @@ describe("createMarkHandle", () => {
     handle.update({ opacity: 0.3 });
     expect(renderer.calls).toContain("update");
     handle.remove();
+  });
+});
+
+describe("content observer scheduling", () => {
+  it("batches text mutations into one frame and disconnects", async () => {
+    const root = document.createElement("span");
+    root.textContent = "before";
+    document.body.appendChild(root);
+    const callback = vi.fn();
+    const disconnect = observeContent([root], callback);
+    root.firstChild!.textContent = "after";
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    expect(callback).toHaveBeenCalledTimes(1);
+    disconnect();
+    root.firstChild!.textContent = "again";
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    expect(callback).toHaveBeenCalledTimes(1);
+    root.remove();
   });
 });
 
