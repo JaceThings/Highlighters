@@ -314,6 +314,30 @@ describe("createCssRenderer", () => {
     expect(container.querySelectorAll("div").length).toBe(0);
   });
 
+  it("hides one mark's band without hiding its sibling", () => {
+    const first = document.createElement("p");
+    const second = document.createElement("p");
+    first.textContent = "first";
+    second.textContent = "second";
+    document.body.append(first, second);
+    const spy = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 80, 18)]));
+    try {
+      const a = highlight(first, { renderer: "css", animation: { draw: false } });
+      const b = highlight(second, { renderer: "css", animation: { draw: false } });
+      const bands = htmlChildren(document.body.querySelector("[data-highlighters-overlay]")!);
+      a.hide();
+      expect(bands[0].style.visibility).toBe("hidden");
+      expect(bands[1].style.visibility).toBe("");
+      a.remove();
+      expect(bands[1].style.visibility).toBe("");
+      b.remove();
+    } finally {
+      spy.mockRestore();
+      first.remove();
+      second.remove();
+    }
+  });
+
   it("under vivid, mounts bands into a normal escape layer beside the multiply container", () => {
     const renderer = createCssRenderer();
     const container = createOverlayContainer(host);

@@ -128,6 +128,10 @@ export class NodePool<T extends Node> {
     return this.nodes.get(key);
   }
 
+  values(): IterableIterator<T> {
+    return this.nodes.values();
+  }
+
   set(key: number, node: T): void {
     this.nodes.set(key, node);
   }
@@ -154,6 +158,7 @@ export function createBandRenderer(
   beginRender: (context: RenderContext, inkColor: ColorValue | undefined) => PaintLine,
 ): Renderer {
   const wrappers = new NodePool<HTMLElement>();
+  let visible = true;
   let blendLayer: HTMLElement | null = null;
 
   function render(context: RenderContext): void {
@@ -178,6 +183,7 @@ export function createBandRenderer(
       }
       if (wrapper.parentElement !== target) target.appendChild(wrapper);
       applyBoxPosition(wrapper, line.box);
+      setStyleOnce(wrapper, "visibility", visible ? "" : "hidden");
       paint(wrapper, line);
     }
     wrappers.retain(keep, (el) => el.remove());
@@ -191,6 +197,10 @@ export function createBandRenderer(
     mount: render,
     update: render,
     bandFor: (seed) => wrappers.get(seed) ?? null,
+    setVisible(next) {
+      visible = next;
+      for (const wrapper of wrappers.values()) setStyleOnce(wrapper, "visibility", next ? "" : "hidden");
+    },
     unmount() {
       wrappers.clear((el) => el.remove());
       blendLayer?.remove();

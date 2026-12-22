@@ -238,6 +238,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   let currentRanges: Range[] = [];
   let rafId = 0;
   let clearTimer: ReturnType<typeof setTimeout> | null = null;
+  let showing = true;
 
   const ensureAnchor = (anchor: HTMLElement): boolean => {
     if (anchor === currentHost && container) return false;
@@ -358,6 +359,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
     } else {
       renderer = RENDERERS[selectTier(resolved.renderer, env, context.lines.length)]();
       renderer.mount(context);
+      if (!showing) renderer.setVisible?.(false);
     }
   };
 
@@ -377,7 +379,6 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
   document.addEventListener("selectionchange", onSelectionChange);
   renderSelection();
 
-  let showing = true;
   let removed = false;
   const handle: MarkHandle = {
     get tier() {
@@ -386,12 +387,12 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
     show(): void {
       if (removed) return;
       showing = true;
-      if (container) container.style.visibility = "";
+      renderer?.setVisible?.(true);
     },
     hide(): void {
       if (removed) return;
       showing = false;
-      if (container) container.style.visibility = "hidden";
+      renderer?.setVisible?.(false);
     },
     isShowing(): boolean {
       return showing && !removed && currentRanges.length > 0;
