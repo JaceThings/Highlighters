@@ -415,6 +415,15 @@ describe("buildClipPath", () => {
     expect(a70).toBeGreaterThan(a35);
   });
 
+  it("clamps a negative fine-tip radius to zero", () => {
+    const path = buildClipPath({
+      box: { x: 0, y: 0, width: 200, height: 24 },
+      tip: { type: "fine", width: 4, thickness: 2, angle: 0, overshoot: 0, overshootJitter: 0, angleJitter: 0 },
+      topEdge: [], bottomEdge: [], cap: "round", radius: -3,
+    });
+    expect(path).toContain("M 0.0 0");
+  });
+
   it("is deterministic - identical inputs give a byte-identical string", () => {
     const args = {
       box: { x: 0, y: 0, width: 247, height: 22 },

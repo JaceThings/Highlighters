@@ -51,7 +51,7 @@ function resolveSlantAndRadius(
   } else if (tip.type === "bullet") {
     r = radiusCeil;
   } else if (tip.type === "fine") {
-    r = Math.min(radius, radiusCeil, height * 0.25);
+    r = Math.min(Math.max(0, radius), radiusCeil, height * 0.25);
   } else {
     r = Math.min(Math.max(0, radius), radiusCeil);
   }
