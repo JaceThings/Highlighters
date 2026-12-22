@@ -1216,6 +1216,26 @@ describe("highlightSelection reflow", () => {
     handle.remove();
   });
 
+  it("keeps the clear fade running across repeated collapsed selection changes", async () => {
+    vi.useFakeTimers();
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    selectWithin(target, 0, 5);
+    const handle = highlightSelection({ renderer: "css", fadeOnClear: true, animation: { draw: false } });
+    document.getSelection()!.removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.advanceTimersByTimeAsync(20);
+    const container = article.querySelector('[data-highlighters-overlay="selection"]')!;
+    expect(container.style.opacity).toBe("0");
+    document.dispatchEvent(new Event("selectionchange"));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(container.children.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(container.children.length).toBe(0);
+    handle.remove();
+    rects.mockRestore();
+    vi.useRealTimers();
+  });
+
   it("fadeOnClear fades the escape layer that actually holds the bands", async () => {
     const rects = vi.spyOn(Range.prototype, "getClientRects");
     rects.mockReturnValue(domRectList([dr(10, 100, 200, 18)]));

@@ -336,6 +336,7 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
       }, CLEAR_FADE_MS);
       return;
     }
+    if (painted.length === 0 && clearTimer !== null) return;
     if (clearTimer !== null) {
       clearTimeout(clearTimer);
       clearTimer = null;
