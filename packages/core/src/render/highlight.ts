@@ -92,6 +92,12 @@ function hostFor(ranges: Range[]): HTMLElement | null {
   return null;
 }
 
+function hostScale(container: HTMLElement, origin: DOMRect): number {
+  const scale = origin.width / container.offsetWidth;
+  const uniform = Math.abs(origin.height - container.offsetHeight * scale) <= Math.max(2, scale);
+  return Math.abs(origin.width - container.offsetWidth) > 1 && uniform ? scale : 1;
+}
+
 function measureLines(
   ranges: Range[],
   container: HTMLElement,
@@ -109,9 +115,12 @@ function measureLines(
       ? { scope: anchorHost, columnBounds: { left: hostRect.left, right: hostRect.right } }
       : undefined,
   );
+  const scale = hostScale(container, origin);
   for (const rect of lineRects) {
-    rect.left -= origin.left;
-    rect.top -= origin.top;
+    rect.left = (rect.left - origin.left) / scale;
+    rect.top = (rect.top - origin.top) / scale;
+    rect.width /= scale;
+    rect.height /= scale;
   }
   return lineRects;
 }
@@ -307,11 +316,12 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
 
   const rebuild = (ranges: Range[], flowReversed: boolean, origin?: DOMRect): RenderContext => {
     const snapped = snapRanges(ranges, resolved.snap);
+    const scale = hostScale(container!, origin ?? container!.getBoundingClientRect());
     const profileFor =
       tracker && resolved.speed.enabled && dragging
         ? (local: LineRect): LineSpeedProfile | undefined =>
             tracker.profileForLine(
-              { top: local.top, height: local.height, left: local.left, width: local.width },
+              { top: local.top * scale, height: local.height * scale, left: local.left * scale, width: local.width * scale },
               resolved.speed,
             )
         : undefined;

@@ -1177,6 +1177,30 @@ describe("highlight", () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   }
 
+  it("converts scaled host measurements back to host pixels", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(20, 20, 160, 20)]));
+    const getRect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.matches("[data-highlighters-overlay]") ? dr(0, 0, 600, 200) : dr(0, 0, 0, 0);
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-highlighters-overlay]") ? 300 : 0;
+    });
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-highlighters-overlay]") ? 100 : 0;
+    });
+    try {
+      const handle = highlight(target, { renderer: "css", animation: { draw: false } });
+      const band = htmlElement(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild);
+      expect(Number.parseFloat(band.style.width)).toBeLessThan(120);
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      getRect.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it("reflows overlay positions on window resize", async () => {
     const spy = vi.spyOn(Range.prototype, "getClientRects");
     spy.mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
