@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { createApp, h, ref, nextTick, type App, type VNode } from "vue";
 import { useHighlight } from "../src/use-highlight.js";
 import { Highlight } from "../src/highlight.js";
-import type { HighlightOptions, MarkHandle, RendererTier } from "@highlighters/core";
+import { mergeOptions, resolveOptions, type HighlightOptions, type MarkHandle, type RendererTier } from "@highlighters/core";
 
 const RENDERER_TIERS: readonly RendererTier[] = ["svg", "css", "highlight-api"];
 
@@ -66,6 +66,91 @@ describe("useHighlight composable", () => {
     app.unmount();
     apps.pop();
     expect(getHandle!()).toBeNull();
+  });
+
+  it("creates only one mark on mount", async () => {
+    const addEventListener = vi.spyOn(window, "addEventListener");
+    mount(() =>
+      h({
+        setup() {
+          const el = ref<HTMLElement | null>(null);
+          useHighlight(el, {});
+          return () => h("p", { ref: el }, "text");
+        },
+      }),
+    );
+    await nextTick();
+    expect(addEventListener.mock.calls.filter(([name]) => name === "resize")).toHaveLength(1);
+    addEventListener.mockRestore();
+  });
+
+  it("marks a raw button element with a value property", async () => {
+    const button = document.createElement("button");
+    button.textContent = "text";
+    let getHandle: (() => MarkHandle | null) | null = null;
+    mount(() =>
+      h({
+        setup() {
+          getHandle = useHighlight(button, {});
+          return () => h("span", "host");
+        },
+      }),
+    );
+    await nextTick();
+    expect(getHandle!()!.isShowing()).toBe(true);
+  });
+
+  it("clears removed options", async () => {
+    const firstOptions: HighlightOptions = { opacity: 0.9, tip: { angle: 10 } };
+    const updates: HighlightOptions[] = [];
+    let getHandle: (() => MarkHandle | null) | null = null;
+    const options = ref<HighlightOptions>(firstOptions);
+    mount(() =>
+      h({
+        setup() {
+          const el = ref<HTMLElement | null>(null);
+          getHandle = useHighlight(el, options);
+          return () => h("span", { ref: el }, "text");
+        },
+      }),
+    );
+    await nextTick();
+    const handle = getHandle!()!;
+    const original = handle.update.bind(handle);
+    handle.update = (next) => {
+      updates.push(next ?? {});
+      original(next);
+    };
+    options.value = {};
+    await nextTick();
+    expect(resolveOptions(mergeOptions(firstOptions, updates.at(-1)!))).toEqual(resolveOptions({}));
+  });
+
+  it("clears options removed by in-place mutation", async () => {
+    const firstOptions: HighlightOptions = { opacity: 0.9 };
+    const updates: HighlightOptions[] = [];
+    let getHandle: (() => MarkHandle | null) | null = null;
+    const options = ref<HighlightOptions>({ ...firstOptions });
+    mount(() =>
+      h({
+        setup() {
+          const el = ref<HTMLElement | null>(null);
+          getHandle = useHighlight(el, options);
+          return () => h("span", { ref: el }, "text");
+        },
+      }),
+    );
+    await nextTick();
+    const handle = getHandle!()!;
+    const original = handle.update.bind(handle);
+    handle.update = (next) => {
+      updates.push(next ?? {});
+      original(next);
+    };
+    delete options.value.opacity;
+    await nextTick();
+    await nextTick();
+    expect(resolveOptions(mergeOptions(firstOptions, updates.at(-1)!))).toEqual(resolveOptions({}));
   });
 
   it("delegates option changes to handle.update()", async () => {
