@@ -44,7 +44,9 @@ export function createReflowObserver(targets: Element[], callback: ReflowCallbac
   window.addEventListener("resize", schedule);
   const vv = window.visualViewport;
   vv?.addEventListener("resize", schedule);
-  if (document.fonts?.status !== "loaded") {
+  const fonts = document.fonts;
+  fonts?.addEventListener?.("loadingdone", schedule);
+  if (fonts?.status !== "loaded") {
     document.fonts?.ready?.then(() => {
       if (!disposed) schedule();
     });
@@ -56,6 +58,7 @@ export function createReflowObserver(targets: Element[], callback: ReflowCallbac
     resizeObserver?.disconnect();
     window.removeEventListener("resize", schedule);
     vv?.removeEventListener("resize", schedule);
+    fonts?.removeEventListener?.("loadingdone", schedule);
     if (rafId !== undefined) cancelAnimationFrame(rafId);
     rafId = undefined;
   };

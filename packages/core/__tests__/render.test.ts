@@ -990,6 +990,27 @@ describe("content observer scheduling", () => {
 });
 
 describe("font-ready observer scheduling", () => {
+  it("schedules reflow when another font finishes loading", async () => {
+    const original = Object.getOwnPropertyDescriptor(document, "fonts");
+    const fonts = new EventTarget() as EventTarget & { status: string; ready: Promise<FontFaceSet> };
+    fonts.status = "loaded";
+    fonts.ready = Promise.resolve({} as FontFaceSet);
+    Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+    const callback = vi.fn();
+    try {
+      const disconnect = createReflowObserver([], callback);
+      fonts.dispatchEvent(new Event("loadingdone"));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(callback).toHaveBeenCalledTimes(1);
+      disconnect();
+      fonts.dispatchEvent(new Event("loadingdone"));
+      expect(callback).toHaveBeenCalledTimes(1);
+    } finally {
+      if (original) Object.defineProperty(document, "fonts", original);
+      else delete (document as Document & { fonts?: FontFaceSet }).fonts;
+    }
+  });
+
   it("skips a font-ready reflow when fonts are already loaded", async () => {
     const original = Object.getOwnPropertyDescriptor(document, "fonts");
     const ready = Promise.resolve();
