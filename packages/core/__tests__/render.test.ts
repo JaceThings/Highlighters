@@ -1065,6 +1065,177 @@ describe("highlight", () => {
     document.getElementById("highlighters-shared-defs")?.remove();
   });
 
+  async function flushMutations(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 80));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  }
+
+  it("keeps an empty highlightAll overlay alive through another mark removal", async () => {
+    target.remove();
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 120, 18)]));
+    const all = highlightAll({ renderer: "css", animation: { draw: false } });
+    const elsewhere = document.createElement("p");
+    elsewhere.textContent = "temporary mark";
+    document.body.appendChild(elsewhere);
+    const temporary = highlight(elsewhere, { renderer: "css", animation: { draw: false } });
+    temporary.remove();
+    const late = document.createElement("p");
+    late.textContent = "late page text";
+    document.body.appendChild(late);
+    try {
+      await flushMutations();
+      const overlay = document.body.querySelector("[data-highlighters-overlay]");
+      expect(overlay).not.toBeNull();
+      expect(overlay!.firstElementChild).not.toBeNull();
+    } finally {
+      all.remove();
+      rects.mockRestore();
+      elsewhere.remove();
+      late.remove();
+    }
+  });
+
+  it("reattaches a highlightAll overlay after body.innerHTML is replaced", async () => {
+    target.remove();
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 120, 18)]));
+    const all = highlightAll({ renderer: "css", animation: { draw: false } });
+    document.body.innerHTML = "<p>new</p>";
+    try {
+      await flushMutations();
+      const overlay = document.body.querySelector("[data-highlighters-overlay]");
+      expect(overlay?.parentElement).toBe(document.body);
+      expect(overlay?.children.length).toBeGreaterThan(0);
+    } finally {
+      all.remove();
+      rects.mockRestore();
+    }
+  });
+
+  it("removes shared SVG defs only after the last SVG mark is removed", () => {
+    target.remove();
+    document.getElementById("highlighters-shared-defs")?.remove();
+    const one = document.createElement("p");
+    const two = document.createElement("p");
+    one.textContent = "one";
+    two.textContent = "two";
+    document.body.append(one, two);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 120, 18)]));
+    try {
+      const first = highlight(one, { renderer: "svg", animation: { draw: false } });
+      const second = highlight(two, { renderer: "svg", animation: { draw: false } });
+      expect(document.getElementById("highlighters-shared-defs")).not.toBeNull();
+      first.remove();
+      expect(document.getElementById("highlighters-shared-defs")).not.toBeNull();
+      second.remove();
+      expect(document.getElementById("highlighters-shared-defs")).toBeNull();
+    } finally {
+      rects.mockRestore();
+      one.remove();
+      two.remove();
+    }
+  });
+
+  it("tracks Element text changes and disconnects its content observer on remove", async () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      return domRectList([dr(10, 100, this.toString().length > 3 ? 180 : 40, 18)]);
+    });
+    const handle = highlight(target, { renderer: "css", snap: "none", animation: { draw: false } });
+    const band = () => htmlElement(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild);
+    try {
+      target.firstChild!.textContent = "a much wider target";
+      await flushMutations();
+      expect(Number.parseFloat(band().style.width)).toBeGreaterThan(150);
+      target.textContent = "x";
+      window.dispatchEvent(new Event("resize"));
+      await flushMutations();
+      expect(document.body.querySelector("[data-highlighters-overlay]")!.children.length).toBeGreaterThan(0);
+      handle.remove();
+      const calls = rects.mock.calls.length;
+      target.textContent = "after removal";
+      await flushMutations();
+      expect(rects.mock.calls.length - calls).toBe(0);
+    } finally {
+      handle.remove();
+      rects.mockRestore();
+    }
+  });
+
+  it("remeasures a Range target when text before its endpoints changes", async () => {
+    target.replaceChildren(document.createTextNode("before "));
+    const span = document.createElement("span");
+    span.textContent = "marked";
+    target.appendChild(span);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 100, 18)]));
+    let handle: MarkHandle | undefined;
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      handle = highlight(range, { renderer: "css", snap: "none", animation: { draw: false } });
+      const before = rects.mock.calls.length;
+      target.firstChild!.textContent = "much longer before ";
+      await flushMutations();
+      expect(rects.mock.calls.length).toBeGreaterThan(before);
+      handle.remove();
+      handle = undefined;
+      const calls = rects.mock.calls.length;
+      target.firstChild!.textContent = "after removal";
+      await flushMutations();
+      expect(rects.mock.calls.length).toBe(calls);
+    } finally {
+      handle?.remove();
+      rects.mockRestore();
+    }
+  });
+
+  it("remeasures a text-query target when earlier text in the paragraph changes", async () => {
+    target.replaceChildren(document.createTextNode("before "));
+    const span = document.createElement("span");
+    span.dataset.mark = "";
+    span.textContent = "marked";
+    target.appendChild(span);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 100, 18)]));
+    let handle: MarkHandle | undefined;
+    try {
+      handle = highlight("span[data-mark]", { renderer: "css", snap: "none", animation: { draw: false } });
+      const before = rects.mock.calls.length;
+      target.firstChild!.textContent = "much longer before ";
+      await flushMutations();
+      expect(rects.mock.calls.length).toBeGreaterThan(before);
+      handle.remove();
+    } finally {
+      handle?.remove();
+      rects.mockRestore();
+    }
+  });
+
+  it("keeps highlightAll to one mutation observer root", () => {
+    const observe = vi.spyOn(MutationObserver.prototype, "observe");
+    const all = highlightAll({ renderer: "css", animation: { draw: false } });
+    expect(observe).toHaveBeenCalledTimes(1);
+    all.remove();
+    observe.mockRestore();
+  });
+
+  it("remeasures an inline mark when text before its span changes", async () => {
+    target.replaceChildren(document.createTextNode("before "));
+    const span = document.createElement("span");
+    span.textContent = "marked";
+    target.appendChild(span);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 100, 18)]));
+    let handle: MarkHandle | undefined;
+    try {
+      handle = highlight(span, { renderer: "css", snap: "none", animation: { draw: false } });
+      const before = rects.mock.calls.length;
+      target.firstChild!.textContent = "much longer before ";
+      await flushMutations();
+      expect(rects.mock.calls.length).toBeGreaterThan(before);
+      handle.remove();
+    } finally {
+      handle?.remove();
+      rects.mockRestore();
+    }
+  });
+
   it("paints every line that shares a top edge", () => {
     const spy = vi.spyOn(Range.prototype, "getClientRects");
     spy.mockReturnValue(domRectList([dr(10, 100, 80, 18), dr(200, 100, 80, 18)]));
@@ -1163,6 +1334,110 @@ describe("highlight", () => {
     }
   });
 
+  it("keeps renderer switches and visibility coherent after update", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      const handle = highlight(target, { renderer: "svg", animation: { draw: false } });
+      handle.update({ renderer: "css" });
+      expect(handle.tier).toBe("css");
+      expect(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild).not.toBeNull();
+      handle.hide();
+      handle.update({ renderer: "svg" });
+      expect(handle.tier).toBe("svg");
+      expect(handle.isShowing()).toBe(false);
+      handle.update({ renderer: "css" });
+      const band = htmlElement(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild);
+      expect(band.style.visibility).toBe("hidden");
+      expect(handle.isShowing()).toBe(false);
+      handle.show();
+      expect(band.style.visibility).toBe("");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("degrades an empty auto highlightAll to css after 60 distinct lines load", async () => {
+    target.remove();
+    let calls = 0;
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(() => {
+      const top = 20 + calls++ * 30;
+      return domRectList([dr(10, top, 100, 18)]);
+    });
+    const all = highlightAll({ animation: { draw: false } });
+    try {
+      expect(all.tier).toBe("svg");
+      for (let i = 0; i < 60; i++) {
+        const paragraph = document.createElement("p");
+        paragraph.textContent = `late line ${i}`;
+        document.body.appendChild(paragraph);
+      }
+      await flushMutations();
+      expect(all.tier).toBe("css");
+      all.remove();
+    } finally {
+      rects.mockRestore();
+      document.body.querySelectorAll("p").forEach((paragraph) => paragraph.remove());
+    }
+  });
+
+  it("keeps an over-threshold mark's tier on a colour-only update", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(
+      domRectList(Array.from({ length: 60 }, (_, i) => dr(10, 20 + i * 30, 100, 18))),
+    );
+    try {
+      const handle = highlight(target, { renderer: "auto", animation: { draw: false } });
+      const tier = handle.tier;
+      expect(tier).toBe("css");
+      handle.update({ color: "red" });
+      expect(handle.tier).toBe(tier);
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("updates a live selection's renderer preference", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      selectWithin(target, 0, 5);
+      const handle = highlightSelection({ renderer: "svg", animation: { draw: false } });
+      handle.update({ renderer: "css" });
+      expect(handle.tier).toBe("css");
+      expect(document.querySelector("[data-highlighters-overlay]")!.firstElementChild).not.toBeNull();
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
+  it("keeps a caller range on its original paragraph after the range is reused", async () => {
+    const first = document.createElement("p");
+    const second = document.createElement("p");
+    first.textContent = "first paragraph";
+    second.textContent = "second paragraph";
+    document.body.append(first, second);
+    const measured: string[] = [];
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([dr(10, 100, 120, 18)]);
+    });
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(first);
+      const handle = highlight(range, { snap: "none", renderer: "css", animation: { draw: false } });
+      range.selectNodeContents(second);
+      window.dispatchEvent(new Event("resize"));
+      await flushRaf();
+      expect(measured.at(-1)).toBe("first paragraph");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      first.remove();
+      second.remove();
+    }
+  });
+
   it("exposes the active renderer tier on the handle (R27)", () => {
     const handle = highlight(target, { renderer: "css" });
     expect(["svg", "css", "highlight-api"]).toContain(handle.tier);
@@ -1239,6 +1514,37 @@ describe("highlight", () => {
       const band = htmlElement(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild);
       expect(Number.parseFloat(band.style.width)).toBeLessThan(120);
       handle.remove();
+    } finally {
+      rects.mockRestore();
+      getRect.mockRestore();
+      width.mockRestore();
+      height.mockRestore();
+    }
+  });
+
+  it("leaves rotated host dimensions unscaled", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(20, 20, 160, 20)]));
+    let origin = dr(0, 0, 300, 40);
+    const getRect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      return this.matches("[data-highlighters-overlay]") ? origin : dr(0, 0, 0, 0);
+    });
+    const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-highlighters-overlay]") ? 300 : 0;
+    });
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+      return this.matches("[data-highlighters-overlay]") ? 40 : 0;
+    });
+    const measure = (): string[] => {
+      const handle = highlight(target, { renderer: "css", animation: { draw: false } });
+      const band = htmlElement(document.body.querySelector("[data-highlighters-overlay]")!.firstElementChild);
+      const numbers = [band.style.left, band.style.top, band.style.width, band.style.height];
+      handle.remove();
+      return numbers;
+    };
+    try {
+      const unscaled = measure();
+      origin = dr(0, 0, 301.2, 50);
+      expect(measure()).toEqual(unscaled);
     } finally {
       rects.mockRestore();
       getRect.mockRestore();
@@ -1445,17 +1751,68 @@ describe("highlightSelection reflow", () => {
     parent.append(first, document.createTextNode("tail"));
     article.appendChild(parent);
     const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
-    const comparePoint = vi.spyOn(Range.prototype, "comparePoint").mockReturnValue(-1);
-    try {
-      document.getSelection()!.setBaseAndExtent(parent, 2, first.firstChild!, 0);
-      const handle = highlightSelection({ renderer: "svg", animation: { draw: false } });
-      expect(comparePoint).toHaveBeenCalledWith(first.firstChild, 0);
+    const paint = (anchor: Node, anchorOffset: number, focus: Node, focusOffset: number): string => {
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset);
+      const handle = highlightSelection({ renderer: "svg", ink: { flowFade: 0.8 }, animation: { draw: false } });
+      const markup = article.querySelector("[data-highlighters-overlay]")!.innerHTML;
       handle.remove();
+      return markup;
+    };
+    try {
+      const probe = document.createRange();
+      probe.setStart(parent, 2);
+      probe.collapse(true);
+      expect(probe.comparePoint(first.firstChild!, 0)).toBe(-1);
+      const backwards = paint(parent, 2, first.firstChild!, 0);
+      const backwardRange = document.createRange();
+      backwardRange.setStart(parent, 2);
+      backwardRange.collapse(true);
+      expect(backwardRange.comparePoint(first.firstChild!, 0)).toBe(-1);
+      const forwards = paint(first.firstChild!, 0, parent, 2);
+      const forwardRange = document.createRange();
+      forwardRange.setStart(first.firstChild!, 0);
+      forwardRange.collapse(true);
+      expect(forwardRange.comparePoint(parent, 2)).toBe(1);
+      expect(backwards).not.toBe(forwards);
     } finally {
       rects.mockRestore();
-      comparePoint.mockRestore();
       document.getSelection()?.removeAllRanges();
       parent.remove();
+    }
+  });
+
+  it("tracks live selection content and stops observing after clear or remove", async () => {
+    target.replaceChildren(document.createTextNode("before "));
+    const span = document.createElement("span");
+    span.textContent = "selected text";
+    target.appendChild(span);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 120, 18)]));
+    const waitForContent = async (): Promise<void> => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    };
+    try {
+      document.getSelection()!.setBaseAndExtent(span.firstChild!, 0, span.firstChild!, 8);
+      const handle = highlightSelection({ renderer: "svg", animation: { draw: false } });
+      const before = rects.mock.calls.length;
+      target.firstChild!.textContent = "longer preceding text";
+      await waitForContent();
+      expect(rects.mock.calls.length).toBeGreaterThan(before);
+      document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      await waitForContent();
+      const afterClear = rects.mock.calls.length;
+      target.firstChild!.textContent = "changed after clear";
+      await waitForContent();
+      expect(rects.mock.calls.length).toBe(afterClear);
+      handle.remove();
+      const afterRemove = rects.mock.calls.length;
+      target.firstChild!.textContent = "changed after remove";
+      await waitForContent();
+      expect(rects.mock.calls.length).toBe(afterRemove);
+    } finally {
+      rects.mockRestore();
+      document.getSelection()?.removeAllRanges();
     }
   });
 
