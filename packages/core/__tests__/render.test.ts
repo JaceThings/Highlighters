@@ -338,6 +338,27 @@ describe("createCssRenderer", () => {
     }
   });
 
+  it("hides vivid escape bands through updates and shows them again", () => {
+    const mark = document.createElement("p");
+    mark.textContent = "vivid mark";
+    document.body.appendChild(mark);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 80, 18)]));
+    try {
+      const handle = highlight(mark, { renderer: "css", vivid: true, animation: { draw: false } });
+      const band = document.querySelector<HTMLElement>("[data-highlighters-layer] > div")!;
+      handle.hide();
+      expect(band.style.visibility).toBe("hidden");
+      handle.update({ opacity: 0.3 });
+      expect(band.style.visibility).toBe("hidden");
+      handle.show();
+      expect(band.style.visibility).toBe("");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      mark.remove();
+    }
+  });
+
   it("under vivid, mounts bands into a normal escape layer beside the multiply container", () => {
     const renderer = createCssRenderer();
     const container = createOverlayContainer(host);
@@ -1302,6 +1323,32 @@ describe("highlightSelection reflow", () => {
 describe("Tier C (Custom Highlight API)", () => {
   afterEach(() => {
     document.getElementById("highlighters-highlight-api-styles")?.remove();
+  });
+
+  it("setVisible removes and restores its native Highlight registration", () => {
+    class StubHighlight extends Set<Range> {}
+    const highlights = new Map<string, StubHighlight>();
+    vi.stubGlobal("CSS", { supports: () => true, highlights });
+    vi.stubGlobal("Highlight", StubHighlight);
+    try {
+      const host = document.createElement("p");
+      host.textContent = "highlight api";
+      document.body.appendChild(host);
+      const range = document.createRange();
+      range.selectNodeContents(host);
+      const renderer = createHighlightApiRenderer();
+      const container = createOverlayContainer(host);
+      renderer.mount({ container, options: resolved(), lines: [], ranges: [range] });
+      expect(highlights.size).toBe(1);
+      renderer.setVisible?.(false);
+      expect(highlights.size).toBe(0);
+      renderer.setVisible?.(true);
+      expect(highlights.size).toBe(1);
+      renderer.unmount();
+      host.remove();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("folds opacity into the fill via color-mix so coverage matches A/B (R28)", () => {
