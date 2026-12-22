@@ -140,8 +140,10 @@ function linesToGeometry(
 function isSelectionBackward(selection: Selection): boolean {
   const { anchorNode, focusNode } = selection;
   if (selection.isCollapsed || !anchorNode || !focusNode) return false;
-  if (anchorNode === focusNode) return selection.focusOffset < selection.anchorOffset;
-  return (anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  const range = (anchorNode.ownerDocument ?? document).createRange();
+  range.setStart(anchorNode, selection.anchorOffset);
+  range.collapse(true);
+  return range.comparePoint(focusNode, selection.focusOffset) < 0;
 }
 
 interface MarkSources {

@@ -1438,6 +1438,27 @@ describe("highlightSelection reflow", () => {
     vi.restoreAllMocks();
   });
 
+  it("reads a backward selection when its anchor contains the focus", () => {
+    const parent = document.createElement("div");
+    const first = document.createElement("span");
+    first.textContent = "nested";
+    parent.append(first, document.createTextNode("tail"));
+    article.appendChild(parent);
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    const comparePoint = vi.spyOn(Range.prototype, "comparePoint").mockReturnValue(-1);
+    try {
+      document.getSelection()!.setBaseAndExtent(parent, 2, first.firstChild!, 0);
+      const handle = highlightSelection({ renderer: "svg", animation: { draw: false } });
+      expect(comparePoint).toHaveBeenCalledWith(first.firstChild, 0);
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+      comparePoint.mockRestore();
+      document.getSelection()?.removeAllRanges();
+      parent.remove();
+    }
+  });
+
   it("keeps static marks in a separate body overlay when selection moves and clears", async () => {
     const staticTarget = document.createElement("p");
     staticTarget.textContent = "Static text";
