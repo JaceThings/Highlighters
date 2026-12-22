@@ -5,6 +5,7 @@ import type {
   RenderEnvironment,
 } from "../types.js";
 import { hasGlobal } from "../internal/dom.js";
+import { setStyleOnce, setVendorPrefixed } from "./renderer.js";
 
 type Easer = (t: number) => number;
 
@@ -51,11 +52,6 @@ function parseEasing(easing: ResolvedAnimation["easing"]): Easer {
   return cubicBezierEaser(pts[0], pts[1], pts[2], pts[3]);
 }
 
-function setClip(el: HTMLElement, path: string): void {
-  el.style.clipPath = path;
-  el.style.setProperty("-webkit-clip-path", path);
-}
-
 const FADE_IN_MS = 50;
 
 type BandFor = (seed: number) => HTMLElement | null;
@@ -89,13 +85,13 @@ function drawItems(bandFor: BandFor, lines: MarkGeometry[], stagger: number): Dr
 
 function showFull(items: DrawItem[]): void {
   for (const it of items) {
-    setClip(it.node, it.full);
-    it.node.style.opacity = "";
+    setVendorPrefixed(it.node, "clip-path", it.full);
+    setStyleOnce(it.node, "opacity", "");
   }
 }
 
 function primeClosed(items: DrawItem[]): void {
-  for (const it of items) setClip(it.node, it.build(0));
+  for (const it of items) setVendorPrefixed(it.node, "clip-path", it.build(0));
 }
 
 export type DrawOnHandle = Disconnect & {
@@ -128,15 +124,15 @@ export function applyDrawOn(
       const elapsed = now - startTime - it.startMs;
       const t = elapsed / duration;
       if (t >= 1) {
-        setClip(it.node, it.full);
-        it.node.style.opacity = "";
+        setVendorPrefixed(it.node, "clip-path", it.full);
+        setStyleOnce(it.node, "opacity", "");
         continue;
       }
       done = false;
       const p = t <= 0 ? 0 : ease(t);
       const front = p <= 0 ? 0 : it.minFront + p * (it.width - it.minFront);
-      setClip(it.node, it.build(front));
-      it.node.style.opacity = elapsed >= fadeMs ? "" : (Math.max(0, elapsed) / fadeMs).toFixed(3);
+      setVendorPrefixed(it.node, "clip-path", it.build(front));
+      setStyleOnce(it.node, "opacity", elapsed >= fadeMs ? "" : (Math.max(0, elapsed) / fadeMs).toFixed(3));
     }
     raf = done ? 0 : requestAnimationFrame(frame);
   }
