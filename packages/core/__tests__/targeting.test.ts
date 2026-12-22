@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toRanges } from "../src/targeting/normalize.js";
+import { findSelectionAnchor } from "../src/targeting/anchor.js";
 import { findTextRanges } from "../src/targeting/text-search.js";
 import {
   collectPageRanges,
@@ -53,6 +54,19 @@ afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("selection anchor fallback", () => {
+  it("uses the selected article or the enclosing page region", () => {
+    setBody(`<article id="first"><p>one</p></article><article id="second"><p id="selected">two</p></article>`);
+    const selected = document.querySelector("#selected")!;
+    expect(findSelectionAnchor(selected)).toBe(document.querySelector("#second"));
+    expect(findSelectionAnchor(document.body.querySelector("#first")!.parentElement!)).toBe(document.body);
+    setBody(`<article id="only"><p>one</p></article>`);
+    expect(findSelectionAnchor(document.body)).toBe(document.querySelector("#only"));
+    setBody(`<main><article>one</article><article>two</article></main>`);
+    expect(findSelectionAnchor(document.body)).toBe(document.querySelector("main"));
+  });
 });
 
 describe("toRanges - V1 normalization per input type", () => {
