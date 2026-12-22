@@ -307,6 +307,25 @@ describe("createCssRenderer", () => {
     expect(container.firstElementChild?.firstElementChild).toBe(firstBand);
   });
 
+  it("unmount keeps sibling renderer bands and empties a sole owner's overlay", () => {
+    const container = createOverlayContainer(host);
+    const first = createCssRenderer();
+    const second = createCssRenderer();
+    first.mount({ container, options: resolved(), lines: [geometry(0)], ranges: [] });
+    second.mount({ container, options: resolved(), lines: [geometry(20)], ranges: [] });
+    expect(container.children.length).toBe(2);
+    first.unmount();
+    expect(container.children.length).toBe(1);
+    expect(container.firstElementChild).toBe(second.bandFor(20));
+    second.unmount();
+    expect(container.children.length).toBe(0);
+
+    const sole = createCssRenderer();
+    sole.mount({ container, options: resolved(), lines: [geometry(40)], ranges: [] });
+    sole.unmount();
+    expect(container.children.length).toBe(0);
+  });
+
   it("unmount removes every wrapper and band", () => {
     const renderer = createCssRenderer();
     const container = createOverlayContainer(host);

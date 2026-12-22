@@ -129,6 +129,10 @@ export class NodePool<T extends Node> {
     return this.nodes.get(key);
   }
 
+  get size(): number {
+    return this.nodes.size;
+  }
+
   values(): IterableIterator<T> {
     return this.nodes.values();
   }
@@ -161,6 +165,13 @@ export function createBandRenderer(
   const wrappers = new NodePool<HTMLElement>();
   let visible = true;
   let blendLayer: HTMLElement | null = null;
+  let parent: HTMLElement | null = null;
+
+  function clearWrappers(): void {
+    // A page full of live Ranges makes each single removal O(ranges), so a layer holding only our bands is emptied at once.
+    if (parent && parent.childElementCount === wrappers.size) parent.textContent = "";
+    wrappers.clear((el) => el.remove());
+  }
 
   function render(context: RenderContext): void {
     const { container, options } = context;
@@ -171,6 +182,7 @@ export function createBandRenderer(
     const plan = effectiveInk(options.blendMode, options.color, backdrop, doc, options.vivid);
     const { target, layer } = resolveBlendTarget(container.parentElement, container, blendLayer, plan.layer);
     blendLayer = layer;
+    parent = target;
     const paint = beginRender(context, plan.color === options.color ? undefined : plan.color);
 
     const keep = new Set<number>();
@@ -187,7 +199,8 @@ export function createBandRenderer(
       setStyleOnce(wrapper, "visibility", visible ? "" : "hidden");
       paint(wrapper, line);
     }
-    wrappers.retain(keep, (el) => el.remove());
+    if (context.lines.length === 0) clearWrappers();
+    else wrappers.retain(keep, (el) => el.remove());
   }
 
   return {
@@ -203,7 +216,7 @@ export function createBandRenderer(
       for (const wrapper of wrappers.values()) setStyleOnce(wrapper, "visibility", next ? "" : "hidden");
     },
     unmount() {
-      wrappers.clear((el) => el.remove());
+      clearWrappers();
       blendLayer?.remove();
       blendLayer = null;
     },
