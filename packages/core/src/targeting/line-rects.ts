@@ -1,10 +1,9 @@
 import type { Anchor, LineRect } from "../types.js";
 import {
-  FILTER_ACCEPT,
-  FILTER_REJECT,
   SHOW_TEXT,
   hasDomWithRange,
   isInNonRenderedSubtree,
+  isTextNode,
   nextTextNode,
 } from "../internal/dom.js";
 
@@ -14,26 +13,34 @@ function isHiddenText(node: Node): boolean {
 }
 
 function collectRangeRects(range: Range, scope?: Element): DOMRect[] {
-  const common = scope ?? range.commonAncestorContainer;
-  if (!scope && common.nodeType === 3) return Array.from(range.getClientRects());
+  const common = range.commonAncestorContainer;
+  if (isTextNode(common)) return Array.from(range.getClientRects());
 
-  const walker = document.createTreeWalker(common, SHOW_TEXT, {
-    acceptNode: (node) =>
-      !isInNonRenderedSubtree(node) && !isHiddenText(node) && range.intersectsNode(node)
-        ? FILTER_ACCEPT
-        : FILTER_REJECT,
-  });
+  const root = scope && !scope.contains(common) ? scope : common;
+  const walker = document.createTreeWalker(root, SHOW_TEXT);
+  const first = range.startContainer.childNodes[range.startOffset] ?? range.startContainer;
+  if (root.contains(first)) walker.currentNode = first;
 
   const texts: Text[] = [];
-  for (let n = nextTextNode(walker); n; n = nextTextNode(walker)) texts.push(n);
-  if (texts.length <= 1) return Array.from(range.getClientRects());
+  let hidden = false;
+  const initial = walker.currentNode;
+  for (let node = isTextNode(initial) ? initial : nextTextNode(walker); node; node = nextTextNode(walker)) {
+    if (!range.intersectsNode(node)) {
+      if (range.comparePoint(node, 0) > 0) break;
+      continue;
+    }
+    if (isInNonRenderedSubtree(node)) continue;
+    if (isHiddenText(node)) hidden = true;
+    else texts.push(node);
+  }
+  if (texts.length === 0 || (texts.length === 1 && !hidden)) return Array.from(range.getClientRects());
 
+  const sub = document.createRange();
   const out: DOMRect[] = [];
   for (const text of texts) {
     const start = text === range.startContainer ? range.startOffset : 0;
     const end = text === range.endContainer ? range.endOffset : text.length;
     if (end <= start) continue;
-    const sub = document.createRange();
     sub.setStart(text, start);
     sub.setEnd(text, end);
     out.push(...sub.getClientRects());
