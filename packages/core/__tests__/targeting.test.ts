@@ -284,6 +284,29 @@ describe("excludeMarkedSubtrees - carves data-highlight-exclude from selection r
 });
 
 describe("findTextRanges - matches across inline boundaries (R6c)", () => {
+  it("does not join adjacent block text but treats the separator as whitespace", () => {
+    const body = setBody(`<ul><li style="display:list-item">one</li><li style="display:list-item">two</li></ul>`);
+    expect(findTextRanges(body, "onetwo")).toHaveLength(0);
+    expect(findTextRanges(body, /\btwo\b/)).toHaveLength(1);
+    expect(findTextRanges(body, /one\s+two/)).toHaveLength(1);
+    expect(() => findTextRanges(body, /\n/)).not.toThrow();
+    expect(findTextRanges(body, /\n/)).toHaveLength(0);
+  });
+
+  it("rejects block-crossing string matches without swallowing the next paragraph match", () => {
+    const body = setBody(`<p style="display:block">ab</p><p style="display:block">abab</p>`);
+    const ranges = findTextRanges(body, "aba");
+    expect(ranges).toHaveLength(1);
+    expect(rangeText(ranges[0])).toBe("aba");
+    expect(ranges[0].startContainer).toBe(body.querySelectorAll("p")[1].firstChild);
+    expect(findTextRanges(setBody(`<p style="display:block">one</p><p style="display:block">two</p>`), "\n")).toHaveLength(0);
+  });
+
+  it("keeps matches across inline text and br boundaries", () => {
+    expect(findTextRanges(setBody(`<p>one<br>two</p>`), /\btwo\b/)).toHaveLength(1);
+    expect(findTextRanges(setBody(`<p>foo<em>bar</em>baz</p>`), "foobarbaz")).toHaveLength(1);
+  });
+
   it("finds a string match spanning two inline elements", () => {
     const body = setBody(`<p>foo<em>bar</em>baz</p>`);
     const ranges = findTextRanges(body, "obarb");
