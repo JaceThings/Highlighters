@@ -209,7 +209,7 @@ export function highlightAll(options?: HighlightOptions): MarkHandle {
 
   const collect = (): Range[] => {
     const ranges = collectPageRanges({ root });
-    for (const el of root.querySelectorAll("[data-highlight]")) ranges.push(...toRanges(el));
+    for (const el of root.querySelectorAll("[data-highlight]")) ranges.push(...excludeMarkedSubtrees(toRanges(el)));
     return ranges;
   };
 

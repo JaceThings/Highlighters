@@ -16,6 +16,7 @@ import {
   createMutationWatcher,
   createReflowObserver,
 } from "../src/targeting/observers.js";
+import { highlightAll } from "../src/render/highlight.js";
 
 function setBody(html: string): HTMLElement {
   document.body.innerHTML = html;
@@ -630,5 +631,55 @@ describe("createMutationWatcher - debounced and leak-free (R8)", () => {
     const dispose = createMutationWatcher(root, vi.fn());
     dispose();
     expect(() => dispose()).not.toThrow();
+  });
+});
+
+describe("highlightAll include and exclude", () => {
+  it("does not measure text inside excluded subtrees", () => {
+    document.body.innerHTML = `<div data-highlight>keep <span data-highlight-exclude>secret</span></div><div data-highlight-exclude><span data-highlight>also secret</span></div>`;
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    const handle = highlightAll({ renderer: "css", animation: { draw: false } });
+    expect(measured.some((text) => text.includes("secret"))).toBe(false);
+    expect(measured).toContain("keep ");
+    handle.remove();
+  });
+});
+
+describe("line rect collection", () => {
+  it("measures only visible text when the range has hidden text", () => {
+    const body = setBody(`<p>seen <span style="visibility:hidden">hidden</span></p>`);
+    const range = document.createRange();
+    range.selectNodeContents(body.querySelector("p")!);
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    rangesToLineRects([range]);
+    expect(measured).toEqual(["seen "]);
+  });
+
+  it("does not match SVG title text", () => {
+    const body = setBody(`<svg><title>Close</title></svg><p>Close</p>`);
+    expect(findTextRanges(body, "Close")).toHaveLength(1);
+  });
+
+  it("only walks text intersecting the range within its scope", () => {
+    const body = setBody(`<article><p>one</p><p>two</p><p>three</p><p>four</p><p>five</p></article>`);
+    const article = body.querySelector("article")!;
+    const range = document.createRange();
+    range.setStart(article.children[1].firstChild!, 0);
+    range.setEnd(article.children[3].firstChild!, article.children[3].textContent!.length);
+    const measured: string[] = [];
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      measured.push(this.toString());
+      return domRectList([rect(0, 0, 10, 10)]);
+    });
+    rangesToLineRects([range], undefined, 0, { scope: article });
+    expect(measured).toEqual(["two", "three", "four"]);
   });
 });
