@@ -1,5 +1,16 @@
 # @highlighters/svelte
 
+## 2.1.2
+
+### Patch Changes
+
+- f995d69: Options removed by a later update go back to their defaults instead of sticking.
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+  - @highlighters/core@2.1.2
+
 ## 2.1.1
 
 ### Patch Changes

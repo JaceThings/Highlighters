@@ -1,5 +1,16 @@
 # @highlighters/react
 
+## 2.1.2
+
+### Patch Changes
+
+- f995d69: Marks follow a target element that is replaced between renders, and options removed between renders go back to their defaults instead of sticking. A mark is no longer updated a second time on mount.
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+- Updated dependencies [f995d69]
+  - @highlighters/core@2.1.2
+
 ## 2.1.1
 
 ### Patch Changes
