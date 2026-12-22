@@ -8,6 +8,7 @@ import type {
   RendererTier,
 } from "../types.js";
 import { effectiveInk } from "./blend.js";
+import { cssSupports } from "./tier-select.js";
 
 const OVERLAY_FLAG = "data-highlighters-overlay";
 const LAYER_FLAG = "data-highlighters-layer";
@@ -30,10 +31,13 @@ export function setStyleOnce(el: HTMLElement, prop: string, value: string): void
 
 export type VendorProperty = "clip-path";
 
+let needsPrefix: boolean | undefined;
+
 export function setVendorPrefixed(el: HTMLElement, prop: VendorProperty, value: string): void {
   if (!changed(el, prop, value)) return;
   el.style.setProperty(prop, value);
-  el.style.setProperty(`-webkit-${prop}`, value);
+  needsPrefix ??= !cssSupports("clip-path", 'path("M0 0")');
+  if (needsPrefix) el.style.setProperty(`-webkit-${prop}`, value);
 }
 
 export function fillParent(el: HTMLElement): void {

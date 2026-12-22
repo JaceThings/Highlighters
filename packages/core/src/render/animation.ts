@@ -5,6 +5,7 @@ import type {
   RenderEnvironment,
 } from "../types.js";
 import { hasGlobal } from "../internal/dom.js";
+import { setStyleOnce, setVendorPrefixed } from "./renderer.js";
 
 type Easer = (t: number) => number;
 
