@@ -8,7 +8,9 @@ export interface InkPlan {
   color: ColorValue;
 }
 
-function parseRgba(color: string): [number, number, number, number] | null {
+type Rgba = [number, number, number, number];
+
+function parseRgba(color: string): Rgba | null {
   const c = color.trim();
   if (c[0] === "#") {
     const h = c.slice(1);
@@ -17,7 +19,7 @@ function parseRgba(color: string): [number, number, number, number] | null {
     const step = short ? 1 : 2;
     const at = (i: number) => parseInt(short ? h[i].repeat(2) : h.slice(i, i + 2), 16);
     const hasAlpha = h.length === 4 || h.length === 8;
-    const out: [number, number, number, number] = [at(0), at(step), at(2 * step), hasAlpha ? at(3 * step) / 255 : 1];
+    const out: Rgba = [at(0), at(step), at(2 * step), hasAlpha ? at(3 * step) / 255 : 1];
     return out.some(Number.isNaN) ? null : out;
   }
   const m = /^rgba?\(([^)]+)\)/i.exec(c);
@@ -34,28 +36,32 @@ export function colorMinChannel(color: ColorValue): number | null {
 }
 
 let probe: CanvasRenderingContext2D | null | undefined;
+const UNSET = "#010203";
 
-function minChannel(color: ColorValue, doc: Document): number | null {
-  const direct = colorMinChannel(color);
-  if (direct !== null) return direct;
+function resolveRgba(color: string, doc: Document): Rgba | null {
+  const direct = parseRgba(color);
+  if (direct) return direct;
   try {
-    if (probe === undefined) probe = doc.createElement("canvas").getContext("2d");
-    if (probe) {
-      probe.fillStyle = "#000";
-      probe.fillStyle = color;
-      return colorMinChannel(String(probe.fillStyle));
-    }
-  } catch {
-    probe = undefined;
-  }
-  return null;
+    if (probe === undefined) probe = doc.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!probe) return null;
+    probe.fillStyle = UNSET;
+    probe.fillStyle = color;
+    const serialized = String(probe.fillStyle);
+    if (serialized === UNSET) return null;
+    const parsed = parseRgba(serialized);
+    if (parsed) return parsed;
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  } catch { probe = undefined; return null; }
 }
 
 function backdropIsLight(el: Element | null, doc: Document): boolean {
   const view = doc.defaultView;
   if (!view) return true;
   for (let node = el; node; node = node.parentElement) {
-    const c = parseRgba(view.getComputedStyle(node).backgroundColor);
+    const c = resolveRgba(view.getComputedStyle(node).backgroundColor, doc);
     if (c && c[3] > 0.5) return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255 >= 0.5;
   }
   return true;
@@ -70,8 +76,9 @@ export function effectiveInk(
 ): InkPlan {
   if (vivid) return { layer: vivid === "screen" ? "screen" : "normal", color };
   if (blendMode !== "multiply") return { layer: null, color };
-  const min = minChannel(color, doc);
-  if (min === null || min < NEAR_WHITE_MIN) return { layer: null, color };
+  const ink = resolveRgba(color, doc);
+  const min = ink && Math.min(ink[0], ink[1], ink[2]);
+  if (min === null || min === undefined || min < NEAR_WHITE_MIN) return { layer: null, color };
   return backdropIsLight(backdrop, doc)
     ? { layer: null, color: OFF_WHITE }
     : { layer: "normal", color };

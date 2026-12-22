@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { colorMinChannel, effectiveInk } from "../src/render/blend.js";
 
@@ -72,6 +72,29 @@ describe("effectiveInk", () => {
     const r = effectiveInk("multiply", "#ffffff", backdrop("transparent"), doc);
     expect(r.layer).toBeNull();
     expect(r.color).not.toBe("#ffffff");
+  });
+
+  it("reads modern colour spaces when adapting near-white ink", async () => {
+    vi.resetModules();
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      fillStyle: "#010203",
+      clearRect() {},
+      fillRect() {},
+      getImageData: () => ({ data: [20, 20, 20, 255] }),
+    })) as typeof HTMLCanvasElement.prototype.getContext;
+    const element = document.createElement("div");
+    const originalGetComputedStyle = window.getComputedStyle;
+    vi.spyOn(window, "getComputedStyle").mockImplementation((node) =>
+      node === element ? ({ backgroundColor: "oklch(0.2 0 0)" } as CSSStyleDeclaration) : originalGetComputedStyle.call(window, node),
+    );
+    try {
+      const { effectiveInk: freshEffectiveInk } = await import("../src/render/blend.js");
+      expect(freshEffectiveInk("multiply", "#ffffff", element, document).layer).toBe("normal");
+    } finally {
+      HTMLCanvasElement.prototype.getContext = originalGetContext;
+      vi.restoreAllMocks();
+    }
   });
 
   it("leaves an explicit non-multiply blend to the shared container untouched", () => {
