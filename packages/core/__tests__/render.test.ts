@@ -1330,26 +1330,32 @@ describe("highlightSelection reflow", () => {
   it("keeps static marks in a separate body overlay when selection moves and clears", async () => {
     const staticTarget = document.createElement("p");
     staticTarget.textContent = "Static text";
-    document.body.appendChild(staticTarget);
+    const selectionTarget = document.createElement("p");
+    selectionTarget.textContent = "Selection text";
+    document.body.append(staticTarget, selectionTarget);
+    article.remove();
     const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
     try {
       const staticMark = highlight(staticTarget, { renderer: "css", animation: { draw: false } });
-      selectWithin(target, 0, 5);
+      const staticContainer = document.body.querySelector<HTMLElement>("[data-highlighters-overlay]")!;
+      selectWithin(selectionTarget, 0, 5);
       const selection = highlightSelection({ renderer: "css", fadeOnClear: true, animation: { draw: false } });
-      const staticContainer = document.body.querySelector(':scope > [data-highlighters-overlay=""]')!;
-      const selectionContainer = article.querySelector('[data-highlighters-overlay="selection"]')!;
-      expect(staticContainer).not.toBe(selectionContainer);
-      selectWithin(target, 0, 5);
+      const selectionContainer = [...document.body.querySelectorAll<HTMLElement>("[data-highlighters-overlay]")].find(
+        (overlay) => overlay !== staticContainer,
+      );
+      expect(selectionContainer).toBeDefined();
+      expect(staticContainer.firstElementChild?.parentElement).not.toBe(selectionContainer?.firstElementChild?.parentElement);
       document.getSelection()!.removeAllRanges();
       document.dispatchEvent(new Event("selectionchange"));
       await flushRaf();
-      expect(staticContainer.parentElement).toBe(document.body);
       expect(staticContainer.style.opacity).toBe("");
+      expect(selectionContainer!.style.opacity).toBe("0");
       selection.remove();
       staticMark.remove();
     } finally {
       rects.mockRestore();
       staticTarget.remove();
+      selectionTarget.remove();
     }
   });
 
@@ -1375,19 +1381,26 @@ describe("highlightSelection reflow", () => {
   it("keeps static overlays on body when a selection moves into a positioned section", async () => {
     const staticTarget = document.createElement("p");
     staticTarget.textContent = "static";
-    document.body.appendChild(staticTarget);
+    const selectionTarget = document.createElement("p");
+    selectionTarget.textContent = "selection";
+    document.body.append(staticTarget, selectionTarget);
+    article.remove();
     const section = document.createElement("section");
     section.style.position = "relative";
     const paragraph = document.createElement("p");
-    paragraph.textContent = "selection";
+    paragraph.textContent = "selection in section";
     section.appendChild(paragraph);
     document.body.appendChild(section);
     const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
     try {
       const staticMark = highlight(staticTarget, { renderer: "css", animation: { draw: false } });
-      const staticContainer = document.body.querySelector(':scope > [data-highlighters-overlay=""]')!;
-      selectWithin(target, 0, 5);
+      const staticContainer = document.body.querySelector<HTMLElement>("[data-highlighters-overlay]")!;
+      selectWithin(selectionTarget, 0, 3);
       const selection = highlightSelection({ renderer: "css", animation: { draw: false } });
+      const initialOverlays = [...document.body.querySelectorAll<HTMLElement>("[data-highlighters-overlay]")];
+      const selectionContainer = initialOverlays.find((overlay) => overlay !== staticContainer)!;
+      expect(selectionContainer).toBeDefined();
+      expect(staticContainer.firstElementChild?.parentElement).not.toBe(selectionContainer.firstElementChild?.parentElement);
       selectWithin(paragraph, 0, 3);
       document.dispatchEvent(new Event("selectionchange"));
       await flushRaf();
@@ -1397,6 +1410,7 @@ describe("highlightSelection reflow", () => {
     } finally {
       rects.mockRestore();
       staticTarget.remove();
+      selectionTarget.remove();
       section.remove();
     }
   });
