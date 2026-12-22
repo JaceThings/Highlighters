@@ -23,20 +23,20 @@ export interface MarkHandleInit {
 }
 
 export function createMarkHandle(init: MarkHandleInit): MarkHandle {
-  const { renderer, container, reflow, rebuild, replay, retarget } = init;
+  const { container, reflow, rebuild, replay, retarget } = init;
   const cleanups = init.cleanup ? [...init.cleanup] : [];
   let userOptions: HighlightOptions = { ...init.userOptions };
   let resolved = init.options;
   let showing = true;
   let removed = false;
   const setVisible = (visible: boolean): void => {
-    if (renderer.setVisible) renderer.setVisible(visible);
+    if (init.renderer.setVisible) init.renderer.setVisible(visible);
     else container.style.visibility = visible ? "" : "hidden";
   };
 
   return {
     get tier(): RendererTier {
-      return renderer.tier;
+      return init.renderer.tier;
     },
 
     show(): void {
@@ -61,7 +61,8 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
       userOptions = mergeOptions(userOptions, opts);
       resolved = resolveOptions(userOptions);
       const ctx = rebuild(resolved);
-      renderer.update(ctx);
+      init.renderer.update(ctx);
+      if (!showing) setVisible(false);
       retarget?.(ctx.lines, resolved.animation);
     },
 
@@ -77,7 +78,7 @@ export function createMarkHandle(init: MarkHandleInit): MarkHandle {
         }
       }
       cleanups.length = 0;
-      renderer.unmount();
+      init.renderer.unmount();
       teardownContainer(container);
     },
   };

@@ -22,7 +22,7 @@ import { collectPageRanges, excludeMarkedSubtrees } from "../targeting/include-e
 import { rangesToLineRects } from "../targeting/line-rects.js";
 import { SelectionVelocityTracker } from "../targeting/velocity.js";
 import { findSelectionAnchor } from "../targeting/anchor.js";
-import { createMutationWatcher, createReflowObserver } from "../targeting/observers.js";
+import { createMutationWatcher, createReflowObserver, observeContent } from "../targeting/observers.js";
 import { createOverlayContainer, ensurePositioned, teardownContainer } from "./renderer.js";
 import { detectEnvironment, selectTier } from "./tier-select.js";
 import { createSvgRenderer } from "./tier-a-svg.js";
@@ -71,6 +71,17 @@ function reflowTargets(host: HTMLElement, ranges: Range[]): Element[] {
     }
   }
   return [...seen];
+}
+
+function blockOf(el: Element): Element {
+  let current = el;
+  while (current.parentElement) {
+    const display = getComputedStyle(current).display;
+    const parentDisplay = getComputedStyle(current.parentElement).display;
+    if (!/^(inline|contents|ruby)/.test(display) && !/flex|grid/.test(parentDisplay)) break;
+    current = current.parentElement;
+  }
+  return current;
 }
 
 function hostFor(ranges: Range[]): HTMLElement | null {
@@ -124,13 +135,18 @@ function isSelectionBackward(selection: Selection): boolean {
   return (anchorNode.compareDocumentPosition(focusNode) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
 }
 
+interface MarkSources {
+  collect?: () => Range[];
+  elements?: Element[];
+  cleanup?: Disconnect[];
+}
+
 function mountMark(
   ranges: Range[],
   userOptions: HighlightOptions,
   resolved: ResolvedOptions,
   host: HTMLElement | null = hostFor(ranges),
-  rangeSource?: () => Range[],
-  cleanup: Disconnect[] = [],
+  { collect, elements = [], cleanup = [] }: MarkSources = {},
 ): MarkHandle {
   if (!host) return INERT_HANDLE;
 
@@ -138,50 +154,63 @@ function mountMark(
   const env = detectEnvironment();
   let activeRanges = ranges;
   let cached: { snap: SnapMode; lines: LineRect[] } | null = null;
-
-  const buildContext = (opts: ResolvedOptions): RenderContext => {
+  const measured = (snap: SnapMode): LineRect[] => {
     if (container.parentElement !== host) host.appendChild(container);
-    if (cached === null || cached.snap !== opts.snap) {
-      cached = { snap: opts.snap, lines: measureLines(snapRanges(activeRanges, opts.snap), container) };
-    }
-    return { container, options: opts, lines: linesToGeometry(cached.lines, opts), ranges: activeRanges };
+    if (cached?.snap !== snap) cached = { snap, lines: measureLines(snapRanges(activeRanges, snap), container) };
+    return cached.lines;
   };
-
-  const initialContext = buildContext(resolved);
-  const renderer = RENDERERS[selectTier(resolved.renderer, env, initialContext.lines.length)]();
-  renderer.mount(initialContext);
-
-  const anim = applyDrawOn(
+  const tierFor = (opts: ResolvedOptions): RendererTier =>
+    selectTier(opts.renderer, env, opts.renderer === "auto" ? measured(opts.snap).length : 0);
+  let renderer = RENDERERS[tierFor(resolved)]();
+  const buildContext = (): RenderContext => ({
     container,
-    (seed) => renderer.bandFor(seed),
-    initialContext.lines,
-    resolved.animation,
-    env,
-  );
+    options: resolved,
+    ranges: activeRanges,
+    lines: linesToGeometry(measured(resolved.snap), resolved),
+  });
+  renderer.mount(buildContext());
 
-  const reflow = createReflowObserver(reflowTargets(host, activeRanges), () => {
+  const anim = applyDrawOn(container, (seed) => renderer.bandFor(seed), measured(resolved.snap).map((line) => buildMarkGeometry(line, resolved, resolved.seed == null ? line.seed : hashU32(resolved.seed + line.seed))), resolved.animation, env);
+  const refresh = (): void => {
+    if (elements.length > 0) activeRanges = elements.flatMap((el) => toRanges(el));
     cached = null;
-    const ctx = buildContext(resolved);
+    const ctx = buildContext();
     renderer.update(ctx);
     anim.retarget(ctx.lines);
-  });
+  };
+  const watch = (): Disconnect => {
+    const stopContent = observeContent(new Set(elements.map(blockOf)), refresh);
+    const stopReflow = createReflowObserver(reflowTargets(host, activeRanges), refresh);
+    return () => { stopContent(); stopReflow(); };
+  };
+  let stopWatching = watch();
 
   return createMarkHandle({
     options: resolved,
     userOptions,
-    renderer,
+    get renderer() { return renderer; },
     container,
-    reflow,
+    reflow: () => stopWatching(),
     cleanup: [anim, ...cleanup],
     replay: anim.replay,
     retarget: anim.retarget,
     rebuild: (opts) => {
+      const switched = opts.renderer !== resolved.renderer;
       Object.assign(resolved, opts);
-      if (rangeSource) {
-        activeRanges = rangeSource();
+      if (collect) {
+        activeRanges = collect();
         cached = null;
       }
-      return buildContext(resolved);
+      if (collect || switched) {
+        const nextTier = tierFor(resolved);
+        if (nextTier !== renderer.tier) {
+          renderer.unmount();
+          renderer = RENDERERS[nextTier]();
+          stopWatching();
+          stopWatching = watch();
+        }
+      }
+      return buildContext();
     },
   });
 }
@@ -195,10 +224,13 @@ export function highlight(
 
   const userOptions: HighlightOptions = { snap: defaultSnap(target), ...options };
   const resolved = resolveOptions(userOptions);
-  const ranges = toRanges(target);
+  const ranges = toRanges(target).map((range) => (range === target ? range.cloneRange() : range));
   if (ranges.length === 0) return INERT_HANDLE;
+  const elements = typeof target === "string" || target instanceof Element
+    ? ranges.map((range) => elementOf(range.startContainer)).filter((el): el is Element => !!el)
+    : [];
 
-  return mountMark(ranges, userOptions, resolved, host ?? undefined);
+  return mountMark(ranges, userOptions, resolved, host ?? undefined, { elements });
 }
 
 export function highlightAll(options?: HighlightOptions): MarkHandle {
@@ -216,7 +248,7 @@ export function highlightAll(options?: HighlightOptions): MarkHandle {
 
   let handle: MarkHandle;
   const watcher = createMutationWatcher(root, () => handle.update({}));
-  handle = mountMark(collect(), userOptions, resolved, root, collect, [watcher]);
+  handle = mountMark(collect(), userOptions, resolved, root, { collect, cleanup: [watcher] });
   return handle;
 }
 
@@ -401,8 +433,13 @@ export function highlightSelection(options?: HighlightOptions): MarkHandle {
     },
     update(opts: Partial<HighlightOptions>): void {
       if (removed) return;
+      const previousRenderer = resolved.renderer;
       userOptions = mergeOptions(userOptions, opts);
       resolved = resolveOptions(userOptions);
+      if (previousRenderer !== resolved.renderer) {
+        renderer?.unmount();
+        renderer = null;
+      }
       renderNow();
     },
     remove(): void {

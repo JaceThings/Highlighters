@@ -1104,6 +1104,19 @@ describe("highlight", () => {
     expect(after).toBe(before);
   });
 
+  it("switches renderer tiers when update changes the renderer option", () => {
+    const rects = vi.spyOn(Range.prototype, "getClientRects").mockReturnValue(domRectList([dr(10, 100, 200, 18)]));
+    try {
+      const handle = highlight(target, { renderer: "css", animation: { draw: false } });
+      expect(handle.tier).toBe("css");
+      handle.update({ renderer: "svg" });
+      expect(handle.tier).toBe("svg");
+      handle.remove();
+    } finally {
+      rects.mockRestore();
+    }
+  });
+
   it("exposes the active renderer tier on the handle (R27)", () => {
     const handle = highlight(target, { renderer: "css" });
     expect(["svg", "css", "highlight-api"]).toContain(handle.tier);
