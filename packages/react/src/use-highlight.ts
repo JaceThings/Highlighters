@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef } from "react";
-import { highlight } from "@highlighters/core";
+import { highlight, mergeOptions } from "@highlighters/core";
 import type { HighlightOptions, MarkHandle, Target } from "@highlighters/core";
+import { clearedOptions } from "./cleared-options.js";
 
 const useIsoLayoutEffect = "window" in globalThis ? useLayoutEffect : useEffect;
 
@@ -32,33 +33,35 @@ export function useHighlight(
   const runtime = useContext(HighlightRuntimeContext);
   const handleRef = useRef<MarkHandle | null>(null);
 
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-
+  const appliedRef = useRef<{
+    target: Target | null;
+    host: HTMLElement | null | undefined;
+    key: string;
+    cleared: HighlightOptions;
+  } | null>(null);
   const optionsKey = JSON.stringify(options ?? null);
 
   useIsoLayoutEffect(() => {
     const resolved = resolveTarget(target);
-    if (resolved != null && !handleRef.current) {
-      handleRef.current = runtime.highlight(resolved, optionsRef.current, host ?? undefined);
+    const applied = appliedRef.current;
+    const handle = handleRef.current;
+    if (handle && applied && applied.target === resolved && applied.host === host) {
+      if (applied.key === optionsKey) return;
+      handle.update(mergeOptions(applied.cleared, options ?? {}));
+    } else {
+      handle?.remove();
+      handleRef.current = resolved == null ? null : runtime.highlight(resolved, options, host ?? undefined);
     }
-    return () => {
-      handleRef.current?.remove();
-      handleRef.current = null;
-    };
-  }, [target, host]);
-
-  useIsoLayoutEffect(() => {
-    if (handleRef.current) return;
-    const resolved = resolveTarget(target);
-    if (resolved != null) {
-      handleRef.current = runtime.highlight(resolved, optionsRef.current, host ?? undefined);
-    }
+    appliedRef.current = { target: resolved, host, key: optionsKey, cleared: clearedOptions(options) };
   });
 
-  useIsoLayoutEffect(() => {
-    handleRef.current?.update(optionsRef.current ?? {});
-  }, [optionsKey]);
+  useIsoLayoutEffect(
+    () => () => {
+      handleRef.current?.remove();
+      handleRef.current = null;
+    },
+    [],
+  );
 
   return handleRef;
 }
