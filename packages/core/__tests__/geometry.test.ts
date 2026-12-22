@@ -819,6 +819,25 @@ describe("buildMarkGeometry", () => {
 });
 
 describe("snapRangeToBounds", () => {
+  it("does not expand a word across block-separated text nodes", () => {
+    document.body.innerHTML = `<p>one</p><p>two three</p>`;
+    const nodes = [...document.querySelectorAll("p")].map((p) => p.firstChild as Text);
+    const make = (start: number, end: number) => {
+      const r = document.createRange(); r.setStart(nodes[0], start); r.setEnd(nodes[1], end); return r;
+    };
+    expect(snapRangeToBounds(make(3, 3), "word").toString()).toBe("two");
+    expect(snapRangeToBounds(make(0, 0), "word").toString()).toBe("one");
+  });
+
+  it("expands code-point letters and joins words across inline elements", () => {
+    expect(snapRangeToBounds(rangeOver("𠮷野家 rest", 2, 3), "word").toString()).toBe("𠮷野家");
+    document.body.innerHTML = `<p>al<b>pha</b></p>`;
+    const a = document.querySelector("p")!.firstChild as Text;
+    const b = document.querySelector("b")!.firstChild as Text;
+    const r = document.createRange(); r.setStart(a, 2); r.setEnd(b, 2);
+    expect(snapRangeToBounds(r, "word").toString()).toBe("alpha");
+  });
+
   function rangeOver(text: string, start: number, end: number): Range {
     const node = document.createTextNode(text);
     document.body.appendChild(node);
