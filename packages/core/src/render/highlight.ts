@@ -140,6 +140,7 @@ function mountMark(
   let cached: { snap: SnapMode; lines: LineRect[] } | null = null;
 
   const buildContext = (opts: ResolvedOptions): RenderContext => {
+    if (container.parentElement !== host) host.appendChild(container);
     if (cached === null || cached.snap !== opts.snap) {
       cached = { snap: opts.snap, lines: measureLines(snapRanges(activeRanges, opts.snap), container) };
     }

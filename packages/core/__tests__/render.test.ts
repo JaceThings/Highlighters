@@ -190,6 +190,16 @@ describe("createOverlayContainer", () => {
     expect(host.querySelector("[data-highlighters-overlay]")).toBe(shared);
     expect(shared.childNodes.length).toBe(1);
   });
+
+  it("keeps an empty overlay until its last owner tears down", () => {
+    const first = createOverlayContainer(host);
+    const second = createOverlayContainer(host);
+    expect(second).toBe(first);
+    teardownContainer(first);
+    expect(host.querySelector("[data-highlighters-overlay]")).toBe(first);
+    teardownContainer(second);
+    expect(host.querySelector("[data-highlighters-overlay]")).toBeNull();
+  });
 });
 
 describe("NodePool", () => {

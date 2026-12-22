@@ -16,6 +16,7 @@ export const SHARED_DEFS_ID = "highlighters-shared-defs";
 export const OWN_NODE_SELECTOR = `[${OVERLAY_FLAG}],[${LAYER_FLAG}],#${SHARED_DEFS_ID}`;
 
 const appliedStyles = new WeakMap<HTMLElement, Record<string, string>>();
+const owners = new WeakMap<HTMLElement, number>();
 
 function changed(el: HTMLElement, prop: string, value: string): boolean {
   let cache = appliedStyles.get(el);
@@ -85,18 +86,28 @@ function styleOverlayLayer(el: HTMLElement, blend: BlendMode): void {
 
 export function createOverlayContainer(host: HTMLElement, owner = ""): HTMLElement {
   const existing = host.querySelector<HTMLElement>(`:scope > [${OVERLAY_FLAG}="${owner}"]`);
-  if (existing) return existing;
+  if (existing) {
+    owners.set(existing, (owners.get(existing) ?? 0) + 1);
+    return existing;
+  }
 
   const container = host.ownerDocument.createElement("div");
   container.setAttribute(OVERLAY_FLAG, owner);
   styleOverlayLayer(container, "multiply");
   ensurePositioned(host);
   host.appendChild(container);
+  owners.set(container, 1);
   return container;
 }
 
 export function teardownContainer(container: HTMLElement): void {
-  if (!container.firstChild) container.remove();
+  const count = (owners.get(container) ?? 1) - 1;
+  owners.set(container, count);
+  if (count <= 0 && !container.firstChild) {
+    const doc = container.ownerDocument;
+    container.remove();
+    if (!doc.querySelector(`[${OVERLAY_FLAG}]`)) doc.getElementById(SHARED_DEFS_ID)?.remove();
+  }
 }
 
 export interface BlendTarget {
