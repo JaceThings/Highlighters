@@ -2,6 +2,8 @@ import {
   watch,
   onMounted,
   onBeforeUnmount,
+  onDeactivated,
+  onActivated,
   unref,
   isRef,
   type Ref,
@@ -58,6 +60,8 @@ export function useHighlight(
   }
 
   onMounted(setup);
+  onDeactivated(cleanup);
+  onActivated(setup);
   onBeforeUnmount(cleanup);
 
   return () => handle;

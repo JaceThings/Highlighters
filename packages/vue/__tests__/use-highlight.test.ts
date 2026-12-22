@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { createApp, h, ref, nextTick, type App, type VNode } from "vue";
+import { createApp, h, ref, nextTick, KeepAlive, type App, type VNode } from "vue";
 import { useHighlight } from "../src/use-highlight.js";
 import { Highlight } from "../src/highlight.js";
 import { mergeOptions, resolveOptions, type HighlightOptions, type MarkHandle, type RendererTier } from "@highlighters/core";
@@ -27,6 +27,27 @@ function mount(render: () => VNode): App {
 }
 
 describe("useHighlight composable", () => {
+  it("removes and restores marks when a kept-alive component is deactivated", async () => {
+    const shown = ref(true);
+    let getHandle: (() => MarkHandle | null) | null = null;
+    mount(() => h(KeepAlive, null, { default: () => shown.value ? h({ setup() {
+      const el = ref<HTMLElement | null>(null);
+      getHandle = useHighlight(el, { renderer: "css" });
+      return () => h("p", { ref: el }, "kept alive");
+    } }) : h("span", "other") }));
+    await nextTick();
+    expect(document.querySelectorAll("[data-highlighters-overlay]")).toHaveLength(1);
+    expect(getHandle!()).not.toBeNull();
+    shown.value = false;
+    await nextTick();
+    expect(getHandle!()).toBeNull();
+    expect(document.querySelectorAll("[data-highlighters-overlay]")).toHaveLength(0);
+    shown.value = true;
+    await nextTick();
+    expect(getHandle!()).not.toBeNull();
+    expect(document.querySelectorAll("[data-highlighters-overlay]")).toHaveLength(1);
+  });
+
   it("creates a mark handle once mounted", async () => {
     let getHandle: (() => MarkHandle | null) | null = null;
 
