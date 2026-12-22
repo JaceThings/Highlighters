@@ -44,9 +44,11 @@ export function createReflowObserver(targets: Element[], callback: ReflowCallbac
   window.addEventListener("resize", schedule);
   const vv = window.visualViewport;
   vv?.addEventListener("resize", schedule);
-  document.fonts?.ready?.then(() => {
-    if (!disposed) schedule();
-  });
+  if (document.fonts?.status !== "loaded") {
+    document.fonts?.ready?.then(() => {
+      if (!disposed) schedule();
+    });
+  }
 
   return () => {
     if (disposed) return;

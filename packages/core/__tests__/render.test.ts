@@ -15,7 +15,7 @@ import { createCssRenderer, poolGradientToCss } from "../src/render/tier-b-css.j
 import { createSvgRenderer } from "../src/render/tier-a-svg.js";
 import { createHighlightApiRenderer } from "../src/render/tier-c-highlight-api.js";
 import { createMarkHandle } from "../src/render/mark-handle.js";
-import { createMutationWatcher } from "../src/targeting/observers.js";
+import { createMutationWatcher, createReflowObserver } from "../src/targeting/observers.js";
 import { highlight, highlightAll, highlightSelection, group } from "../src/render/highlight.js";
 import { resolveOptions } from "../src/config/merge.js";
 import type {
@@ -939,6 +939,23 @@ describe("createMarkHandle", () => {
     handle.update({ opacity: 0.3 });
     expect(renderer.calls).toContain("update");
     handle.remove();
+  });
+});
+
+describe("font-ready observer scheduling", () => {
+  it("skips a font-ready reflow when fonts are already loaded", async () => {
+    const original = Object.getOwnPropertyDescriptor(document, "fonts");
+    const ready = Promise.resolve();
+    Object.defineProperty(document, "fonts", { configurable: true, value: { status: "loaded", ready } });
+    const raf = vi.spyOn(globalThis, "requestAnimationFrame");
+    const disconnect = createReflowObserver([], () => {});
+    await ready;
+    await Promise.resolve();
+    expect(raf).not.toHaveBeenCalled();
+    disconnect();
+    raf.mockRestore();
+    if (original) Object.defineProperty(document, "fonts", original);
+    else delete (document as Document & { fonts?: FontFaceSet }).fonts;
   });
 });
 
